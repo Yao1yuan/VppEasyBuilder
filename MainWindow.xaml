@@ -6,8 +6,8 @@
         xmlns:local="clr-namespace:VppEasyBuilder"
         xmlns:wf="clr-namespace:System.Windows.Forms.Integration;assembly=WindowsFormsIntegration"
         mc:Ignorable="d"
-        Title="AI-Driven VisionPro EasyBuilder"
-        Height="720" Width="1280"
+        Title="VppEasyBuilder — AI-Driven Vision Inspection"
+        Height="800" Width="1440"
         Background="#1E1E1E" Foreground="#E0E0E0"
         WindowStartupLocation="CenterScreen">
 
@@ -19,7 +19,7 @@
             <Setter Property="BorderBrush" Value="#555555"/>
             <Setter Property="BorderThickness" Value="1"/>
             <Setter Property="Padding" Value="10,5"/>
-            <Setter Property="Margin" Value="0,5"/>
+            <Setter Property="Margin" Value="0,3"/>
             <Setter Property="Cursor" Value="Hand"/>
             <Setter Property="Template">
                 <Setter.Value>
@@ -40,10 +40,13 @@
                 <Trigger Property="IsPressed" Value="True">
                     <Setter Property="Background" Value="#2D2D30"/>
                 </Trigger>
+                <Trigger Property="IsEnabled" Value="False">
+                    <Setter Property="Background" Value="#2A2A2A"/>
+                    <Setter Property="Foreground" Value="#666666"/>
+                </Trigger>
             </Style.Triggers>
         </Style>
 
-        <!-- Primary Action Button Style -->
         <Style x:Key="PrimaryButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
             <Setter Property="Background" Value="#007ACC"/>
             <Setter Property="BorderBrush" Value="#005A9E"/>
@@ -58,7 +61,6 @@
             </Style.Triggers>
         </Style>
 
-        <!-- TextBoxes -->
         <Style TargetType="TextBox">
             <Setter Property="Background" Value="#2D2D30"/>
             <Setter Property="Foreground" Value="#E0E0E0"/>
@@ -67,83 +69,153 @@
             <Setter Property="Padding" Value="5"/>
             <Setter Property="CaretBrush" Value="#E0E0E0"/>
         </Style>
+
+        <!-- Wizard Step item style -->
+        <Style x:Key="WizardStepItem" TargetType="ListBoxItem">
+            <Setter Property="Padding" Value="0"/>
+            <Setter Property="Margin" Value="0,3"/>
+            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ListBoxItem">
+                        <Border x:Name="Bd" Background="#2D2D30" BorderBrush="#3E3E42" BorderThickness="1" CornerRadius="4" Padding="10,8">
+                            <ContentPresenter/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsSelected" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#0E5A8C"/>
+                                <Setter TargetName="Bd" Property="BorderBrush" Value="#007ACC"/>
+                            </Trigger>
+                            <MultiTrigger>
+                                <MultiTrigger.Conditions>
+                                    <Condition Property="IsSelected" Value="False"/>
+                                    <Condition Property="IsMouseOver" Value="True"/>
+                                </MultiTrigger.Conditions>
+                                <Setter TargetName="Bd" Property="Background" Value="#3E3E42"/>
+                            </MultiTrigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
     </Window.Resources>
 
     <Grid>
         <Grid.ColumnDefinitions>
-            <!-- Left Panel: 25% -->
-            <ColumnDefinition Width="1*"/>
-            <!-- Center Panel: 50% -->
-            <ColumnDefinition Width="2*"/>
-            <!-- Right Panel: 25% -->
-            <ColumnDefinition Width="1*"/>
+            <ColumnDefinition Width="240"/>
+            <ColumnDefinition Width="*"/>
+            <ColumnDefinition Width="340"/>
         </Grid.ColumnDefinitions>
 
-        <!-- LEFT PANEL: Wizard & Inputs -->
-        <Border Grid.Column="0" Background="#252526" BorderBrush="#3E3E42" BorderThickness="0,0,1,0" Padding="15">
-            <StackPanel>
-                <TextBlock Text="AI Wizard" FontSize="20" FontWeight="Bold" Margin="0,0,0,20" Foreground="#007ACC"/>
-
-                <!-- Step 1 -->
-                <TextBlock Text="Step 1: VPP &amp; Image Source" FontWeight="SemiBold" Margin="0,0,0,5"/>
-                <Button Content="Open VPP File..." x:Name="BtnOpenVpp" Height="35"/>
-                <TextBlock x:Name="TxtCurrentVpp" Text="No VPP loaded" FontSize="10" Foreground="#AAAAAA" TextTrimming="CharacterEllipsis" Margin="0,2,0,5"/>
-                <Button Content="Load Local Image/Folder" x:Name="BtnLoadImage" Click="BtnLoadImage_Click" Height="35"/>
-
-                <Separator Background="#3E3E42" Margin="0,15"/>
-
-                <!-- Step 2 -->
-                <TextBlock Text="Step 2: AI Requirement" FontWeight="SemiBold" Margin="0,0,0,5"/>
-                <TextBlock Text="Describe the inspection task:" FontSize="11" Foreground="#AAAAAA" Margin="0,0,0,5"/>
-                <TextBox x:Name="TxtAiRequirement" Height="100" TextWrapping="Wrap" AcceptsReturn="True"
-                         Text="Find the scratch on the metal surface"/>
-
-                <Separator Background="#3E3E42" Margin="0,15"/>
-
-                <!-- Step 3 -->
-                <TextBlock Text="Step 3: Action" FontWeight="SemiBold" Margin="0,0,0,5"/>
-                <Button Content="Generate &amp; Run" x:Name="BtnGenerateRun" Style="{StaticResource PrimaryButton}" Height="40" Margin="0,10,0,0"/>
-                <Button Content="Reset Session" x:Name="BtnResetSession" Height="30" Margin="0,5,0,0"/>
-            </StackPanel>
-        </Border>
-
-        <!-- CENTER PANEL: Vision Display -->
-        <Border Grid.Column="1" Background="#1E1E1E" Padding="10">
+        <!-- ============= LEFT: Wizard Steps ============= -->
+        <Border Grid.Column="0" Background="#252526" BorderBrush="#3E3E42" BorderThickness="0,0,1,0">
             <Grid>
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto"/>
                     <RowDefinition Height="*"/>
+                    <RowDefinition Height="Auto"/>
                 </Grid.RowDefinitions>
-                <TextBlock Text="VisionPro ToolBlock Edit" FontSize="16" FontWeight="SemiBold" Margin="0,0,0,10"/>
 
-                <!-- WindowsFormsHost & CogToolBlockEditV2 -->
-                <Border Grid.Row="1" BorderBrush="#3E3E42" BorderThickness="2" Background="#000000" CornerRadius="4">
-                    <wf:WindowsFormsHost x:Name="HostDisplay" />
-                </Border>
+                <!-- Brand -->
+                <StackPanel Grid.Row="0" Margin="15,18,15,15">
+                    <TextBlock Text="VppEasyBuilder" FontSize="18" FontWeight="Bold" Foreground="#007ACC"/>
+                    <TextBlock Text="AI-Driven Vision Inspection" FontSize="10" Foreground="#888888" Margin="0,2,0,0"/>
+                </StackPanel>
+
+                <!-- Steps -->
+                <ListBox x:Name="LstSteps" Grid.Row="1" Background="Transparent" BorderThickness="0"
+                         ItemContainerStyle="{StaticResource WizardStepItem}"
+                         Margin="10,0,10,10"
+                         ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                    <ListBox.ItemTemplate>
+                        <DataTemplate>
+                            <StackPanel Orientation="Horizontal">
+                                <Border Width="26" Height="26" CornerRadius="13" Background="#1E1E1E" VerticalAlignment="Top">
+                                    <TextBlock Text="{Binding Number}" Foreground="#E0E0E0" FontWeight="Bold"
+                                               HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                </Border>
+                                <StackPanel Margin="10,0,0,0" VerticalAlignment="Center">
+                                    <TextBlock Text="{Binding Title}" FontWeight="SemiBold" Foreground="#E0E0E0"/>
+                                    <TextBlock Text="{Binding Hint}" FontSize="10" Foreground="#AAAAAA" TextWrapping="Wrap" Margin="0,1,0,0"/>
+                                </StackPanel>
+                            </StackPanel>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
+
+                <!-- Bottom: version -->
+                <TextBlock Grid.Row="2" Text="v0.2 · MVP" FontSize="10" Foreground="#666666" HorizontalAlignment="Center" Margin="0,0,0,10"/>
             </Grid>
         </Border>
 
-        <!-- RIGHT PANEL: AI Agent Log & Results -->
-        <Border Grid.Column="2" Background="#252526" BorderBrush="#3E3E42" BorderThickness="1,0,0,0" Padding="15">
-            <Grid>
+        <!-- ============= CENTER: Workspace ============= -->
+        <Grid Grid.Column="1">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="*"/>
+                <RowDefinition Height="Auto"/>
+            </Grid.RowDefinitions>
+
+            <!-- Step Header -->
+            <Border Grid.Row="0" Padding="20,15,20,10" Background="#1E1E1E">
+                <StackPanel>
+                    <TextBlock x:Name="TxtCurrentStepTitle" Text="Step ?" FontSize="22" FontWeight="Bold" Foreground="#E0E0E0"/>
+                    <TextBlock x:Name="TxtCurrentStepHint" Text="" FontSize="12" Foreground="#AAAAAA" Margin="0,4,0,0"/>
+                </StackPanel>
+            </Border>
+
+            <!-- Toolbar (always visible) -->
+            <Border Grid.Row="1" Background="#252526" Padding="20,8" BorderBrush="#3E3E42" BorderThickness="0,1">
+                <StackPanel Orientation="Horizontal">
+                    <Button Content="📂 Open VPP..." x:Name="BtnOpenVpp" Width="130" Height="30" Margin="0,0,8,0"/>
+                    <Button Content="🖼 Load Image..." x:Name="BtnLoadImage" Click="BtnLoadImage_Click" Width="130" Height="30" Margin="0,0,16,0"/>
+                    <TextBlock x:Name="TxtCurrentVpp" Text="No VPP loaded" FontSize="11" Foreground="#888888"
+                               VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="500"/>
+                </StackPanel>
+            </Border>
+
+            <!-- Main Workspace (VisionPro Host) -->
+            <Border Grid.Row="2" BorderBrush="#3E3E42" BorderThickness="2" Background="#000000" Margin="20,15,20,10" CornerRadius="4">
+                <wf:WindowsFormsHost x:Name="HostDisplay" />
+            </Border>
+
+            <!-- Bottom Navigation -->
+            <Border Grid.Row="3" Background="#252526" Padding="20,10" BorderBrush="#3E3E42" BorderThickness="0,1,0,0">
+                <DockPanel>
+                    <Button x:Name="BtnPrevStep" Content="◀ Previous" Width="110" Height="32" DockPanel.Dock="Left"/>
+                    <Button x:Name="BtnNextStep" Content="Next ▶" Width="110" Height="32" DockPanel.Dock="Right" Style="{StaticResource PrimaryButton}"/>
+                    <TextBlock x:Name="TxtStepProgress" Text="Step 4 / 7"
+                               HorizontalAlignment="Center" VerticalAlignment="Center"
+                               Foreground="#AAAAAA" FontSize="12"/>
+                </DockPanel>
+            </Border>
+        </Grid>
+
+        <!-- ============= RIGHT: AI Panel ============= -->
+        <Border Grid.Column="2" Background="#252526" BorderBrush="#3E3E42" BorderThickness="1,0,0,0">
+            <Grid Margin="15">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto"/>
                     <RowDefinition Height="Auto"/>
                     <RowDefinition Height="Auto"/>
                     <RowDefinition Height="*"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
                 </Grid.RowDefinitions>
 
-                <TextBlock Grid.Row="0" Text="Inspection Results" FontSize="20" FontWeight="Bold" Margin="0,0,0,15"/>
+                <TextBlock Grid.Row="0" Text="AI Assistant" FontSize="16" FontWeight="Bold" Margin="0,0,0,10" Foreground="#E0E0E0"/>
 
-                <!-- Pass/Fail Indicator -->
-                <Border Grid.Row="1" Background="#2D2D30" CornerRadius="5" Padding="10" Margin="0,0,0,15">
+                <!-- Status indicator -->
+                <Border Grid.Row="1" Background="#2D2D30" CornerRadius="5" Padding="10,8" Margin="0,0,0,10">
                     <StackPanel HorizontalAlignment="Center">
-                        <TextBlock Text="READY" x:Name="TxtStatus" FontSize="24" FontWeight="Bold" Foreground="#FFC107" HorizontalAlignment="Center"/>
-                        <TextBlock Text="Time: 0 ms" x:Name="TxtTimeMetrics" FontSize="12" Foreground="#AAAAAA" HorizontalAlignment="Center" Margin="0,5,0,0"/>
+                        <TextBlock Text="READY" x:Name="TxtStatus" FontSize="20" FontWeight="Bold" Foreground="#FFC107" HorizontalAlignment="Center"/>
+                        <TextBlock Text="Time: 0 ms" x:Name="TxtTimeMetrics" FontSize="11" Foreground="#AAAAAA" HorizontalAlignment="Center" Margin="0,3,0,0"/>
                     </StackPanel>
                 </Border>
 
-                <TextBlock Grid.Row="2" Text="AI Thought Process Log" FontWeight="SemiBold" Margin="0,0,0,5"/>
+                <TextBlock Grid.Row="2" Text="Thought Process" FontWeight="SemiBold" Margin="0,0,0,5" FontSize="11" Foreground="#AAAAAA"/>
 
                 <!-- Log Window -->
                 <TextBox Grid.Row="3" x:Name="TxtAiLog" IsReadOnly="True" TextWrapping="Wrap"
@@ -151,6 +223,19 @@
                          FontFamily="Consolas" FontSize="11"
                          Background="#1E1E1E" BorderThickness="1"
                          Text="Waiting for task..."/>
+
+                <!-- Requirement Input -->
+                <StackPanel Grid.Row="4" Margin="0,10,0,5">
+                    <TextBlock Text="Describe the inspection task:" FontSize="10" Foreground="#AAAAAA" Margin="0,0,0,3"/>
+                    <TextBox x:Name="TxtAiRequirement" Height="70" TextWrapping="Wrap" AcceptsReturn="True"
+                             Text="Find the scratch on the metal surface"/>
+                </StackPanel>
+
+                <!-- Action Buttons -->
+                <StackPanel Grid.Row="5" Margin="0,5,0,0">
+                    <Button Content="Generate &amp; Run" x:Name="BtnGenerateRun" Style="{StaticResource PrimaryButton}" Height="38"/>
+                    <Button Content="Reset Session" x:Name="BtnResetSession" Height="26" Margin="0,4,0,0"/>
+                </StackPanel>
             </Grid>
         </Border>
     </Grid>

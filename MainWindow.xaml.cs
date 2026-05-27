@@ -1,12 +1,18 @@
 using System;
+using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
+using System.Reflection;
 using System.Text;
 using System.Threading.Tasks;
 using System.Windows;
+using System.Windows.Controls;
 using Microsoft.Win32;
 using Cognex.VisionPro;
 using Cognex.VisionPro.ToolBlock;
+using Cognex.VisionPro.ToolGroup;
+using Cognex.VisionPro.QuickBuild;
 using System.Drawing;
 using Newtonsoft.Json.Linq;
 
@@ -14,32 +20,69 @@ namespace VppEasyBuilder
 {
     public partial class MainWindow : Window
     {
-        private CogToolBlockEditV2 _toolBlockEdit;
-        private CogToolBlock _mainToolBlock;
+        private object _vppRoot;                                  // 当前根对象：CogJobManager / CogJob / CogToolBlock
+        private System.Windows.Forms.Control _vppEditor;          // 当前 VPP 编辑器控件（动态选择）
         private string _vppFilePath = "test.vpp";
         private FileSystemWatcher _vppWatcher;
         private bool _isWaitingForResponse;
         private string _sessionId;
+        private ObservableCollection<WizardStep> _steps;
 
         public MainWindow()
         {
             InitializeComponent();
 
-            // 1. 初始化原生 VisionPro 控件
-            _toolBlockEdit = new CogToolBlockEditV2();
-            HostDisplay.Child = _toolBlockEdit;
-
-            // 2. 加载或创建 VPP
+            // 1. 加载或创建 VPP（默认建 QuickBuild Project = CogJobManager + 1 个空 CogJob）
             LoadVppFile();
 
             // 3. 监听 VPP 文件变化 (实现热重载)
             SetupFileWatcher();
 
+            // 4. 初始化向导步骤
+            InitWizardSteps();
+
             BtnGenerateRun.Click += BtnGenerateRun_Click;
             BtnResetSession.Click += BtnResetSession_Click;
             BtnOpenVpp.Click += BtnOpenVpp_Click;
+            BtnPrevStep.Click += (s, e) => MoveStep(-1);
+            BtnNextStep.Click += (s, e) => MoveStep(+1);
+            LstSteps.SelectionChanged += LstSteps_SelectionChanged;
 
             UpdateCurrentVppLabel();
+        }
+
+        private void InitWizardSteps()
+        {
+            _steps = new ObservableCollection<WizardStep>
+            {
+                new WizardStep { Number = 1, Title = "New Project",       Hint = "项目名 / 产品 / 工位" },
+                new WizardStep { Number = 2, Title = "Image Library",     Hint = "上传 OK / NG 样本" },
+                new WizardStep { Number = 3, Title = "Define Inspection", Hint = "描述需求 + 画 ROI" },
+                new WizardStep { Number = 4, Title = "AI Generate",       Hint = "让 AI 自动搭建 VPP" },
+                new WizardStep { Number = 5, Title = "Auto-Validate",     Hint = "批量跑图,出混淆矩阵" },
+                new WizardStep { Number = 6, Title = "Tune",              Hint = "对误判调阈值/参数" },
+                new WizardStep { Number = 7, Title = "Deploy",            Hint = "导出可分发 VPP" },
+            };
+            LstSteps.ItemsSource = _steps;
+            LstSteps.SelectedIndex = 3; // 默认 AI Generate (现阶段唯一已通)
+        }
+
+        private void LstSteps_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            var step = LstSteps.SelectedItem as WizardStep;
+            if (step == null) return;
+            TxtCurrentStepTitle.Text = $"Step {step.Number}: {step.Title}";
+            TxtCurrentStepHint.Text = step.Hint;
+            TxtStepProgress.Text = $"Step {step.Number} / {_steps.Count}";
+            BtnPrevStep.IsEnabled = LstSteps.SelectedIndex > 0;
+            BtnNextStep.IsEnabled = LstSteps.SelectedIndex < _steps.Count - 1;
+        }
+
+        private void MoveStep(int delta)
+        {
+            int next = LstSteps.SelectedIndex + delta;
+            if (next < 0 || next >= _steps.Count) return;
+            LstSteps.SelectedIndex = next;
         }
 
         private void BtnResetSession_Click(object sender, RoutedEventArgs e)
@@ -84,27 +127,88 @@ namespace VppEasyBuilder
         {
             try
             {
+                object loaded = null;
                 if (File.Exists(_vppFilePath))
                 {
-                    _mainToolBlock = CogSerializer.LoadObjectFromFile(_vppFilePath) as CogToolBlock;
-                    if (_mainToolBlock == null) _mainToolBlock = new CogToolBlock();
-                }
-                else
-                {
-                    _mainToolBlock = new CogToolBlock();
-                    CogSerializer.SaveObjectToFile(_mainToolBlock, _vppFilePath);
+                    loaded = CogSerializer.LoadObjectFromFile(_vppFilePath);
                 }
 
-                // 必须在 UI 线程更新
-                Application.Current.Dispatcher.Invoke(() =>
+                if (loaded == null)
                 {
-                    _toolBlockEdit.Subject = _mainToolBlock;
-                });
+                    // 默认创建一个完整 QuickBuild 项目：CogJobManager + 1 个空 CogJob
+                    var mgr = new CogJobManager();
+                    var job = new CogJob();
+                    mgr.JobAdd(job);
+                    loaded = mgr;
+                    CogSerializer.SaveObjectToFile(loaded, _vppFilePath);
+                }
+
+                _vppRoot = loaded;
+
+                Application.Current.Dispatcher.Invoke(() => UpdateDisplay());
             }
             catch (Exception ex)
             {
                 LogToUI($"[Error Loading VPP] {ex.Message}");
             }
+        }
+
+        // 根据当前 VPP 根对象类型，动态切换 VisionPro 编辑器控件
+        private void UpdateDisplay()
+        {
+            if (_vppRoot == null) return;
+
+            // 通过反射查找 "{TypeName}EditV2"（例如 CogJobManager -> CogJobManagerEditV2）
+            // 避免编译期依赖具体 EditV2 assembly。
+            string editorTypeName = _vppRoot.GetType().Name + "EditV2";
+            Type editorType = null;
+            foreach (var asm in AppDomain.CurrentDomain.GetAssemblies())
+            {
+                if (asm.IsDynamic) continue;
+                if (!asm.FullName.StartsWith("Cognex", StringComparison.OrdinalIgnoreCase)) continue;
+                try
+                {
+                    editorType = asm.GetTypes().FirstOrDefault(t => t.Name == editorTypeName);
+                    if (editorType != null) break;
+                }
+                catch { /* 跳过加载失败的 assembly */ }
+            }
+
+            if (editorType == null)
+            {
+                LogToUI($"[Warning] No editor control found for type '{_vppRoot.GetType().Name}'. Falling back to ToolBlock view.");
+                if (_vppRoot is CogJobManager mgr && mgr.JobCount > 0)
+                {
+                    // 退而求其次：显示第一个 Job 的 VisionTool
+                    var first = mgr.Job(0);
+                    if (first.VisionTool is CogToolBlock tb) { ShowToolBlock(tb); return; }
+                }
+                else if (_vppRoot is CogJob j && j.VisionTool is CogToolBlock tbj) { ShowToolBlock(tbj); return; }
+                else if (_vppRoot is CogToolBlock tbr) { ShowToolBlock(tbr); return; }
+                return;
+            }
+
+            try
+            {
+                var editor = (System.Windows.Forms.Control)Activator.CreateInstance(editorType);
+                var subjectProp = editorType.GetProperty("Subject");
+                if (subjectProp != null) subjectProp.SetValue(editor, _vppRoot);
+
+                _vppEditor = editor;
+                HostDisplay.Child = editor;
+                LogToUI($"[System] Loaded {_vppRoot.GetType().Name} into {editorType.Name}.");
+            }
+            catch (Exception ex)
+            {
+                LogToUI($"[Error] Failed to instantiate {editorTypeName}: {ex.Message}");
+            }
+        }
+
+        private void ShowToolBlock(CogToolBlock tb)
+        {
+            var tbEdit = new CogToolBlockEditV2 { Subject = tb };
+            _vppEditor = tbEdit;
+            HostDisplay.Child = tbEdit;
         }
 
         private void SetupFileWatcher()
@@ -361,36 +465,55 @@ namespace VppEasyBuilder
             OpenFileDialog openFileDialog = new OpenFileDialog();
             openFileDialog.Filter = "Image Files (*.bmp;*.jpg;*.png;*.idb)|*.bmp;*.jpg;*.png;*.idb|All files (*.*)|*.*";
 
-            if (openFileDialog.ShowDialog() == true)
+            if (openFileDialog.ShowDialog() != true) return;
+
+            try
             {
-                try
-                {
-                    Bitmap bmp = new Bitmap(openFileDialog.FileName);
-                    CogImage8Grey cogImage = new CogImage8Grey(bmp);
+                Bitmap bmp = new Bitmap(openFileDialog.FileName);
+                CogImage8Grey cogImage = new CogImage8Grey(bmp);
 
-                    Application.Current.Dispatcher.Invoke(() =>
+                Application.Current.Dispatcher.Invoke(() =>
+                {
+                    CogToolBlock targetBlock = FindFirstToolBlock(_vppRoot);
+                    if (targetBlock == null)
                     {
-                        if (_mainToolBlock != null)
-                        {
-                            if (!_mainToolBlock.Inputs.Contains("OutputImage"))
-                            {
-                                // 如果没有这个输入终端，动态加上
-                                CogToolBlockTerminal term = new CogToolBlockTerminal("OutputImage", typeof(CogImage8Grey));
-                                _mainToolBlock.Inputs.Add(term);
-                            }
-                            _mainToolBlock.Inputs["OutputImage"].Value = cogImage;
-                            LogToUI($"[System] Loaded image: {openFileDialog.FileName}. Assigned to ToolBlock terminal.");
+                        LogToUI("[System] No ToolBlock found inside current project. Cannot assign image.");
+                        return;
+                    }
 
-                            // 顺便保存一下，触发热重载或给后端的 VppDriver 用
-                            CogSerializer.SaveObjectToFile(_mainToolBlock, _vppFilePath);
-                        }
-                    });
-                }
-                catch (Exception ex)
-                {
-                    MessageBox.Show($"Error loading image: {ex.Message}", "Error");
-                }
+                    if (!targetBlock.Inputs.Contains("OutputImage"))
+                    {
+                        var term = new CogToolBlockTerminal("OutputImage", typeof(CogImage8Grey));
+                        targetBlock.Inputs.Add(term);
+                    }
+                    targetBlock.Inputs["OutputImage"].Value = cogImage;
+                    LogToUI($"[System] Loaded image: {openFileDialog.FileName}. Assigned to '{targetBlock.Name}' terminal 'OutputImage'.");
+
+                    // 触发保存让后端 VppDriver 看到
+                    CogSerializer.SaveObjectToFile(_vppRoot, _vppFilePath);
+                });
             }
+            catch (Exception ex)
+            {
+                MessageBox.Show($"Error loading image: {ex.Message}", "Error");
+            }
+        }
+
+        // 在当前 VPP 树里找第一个 CogToolBlock（用来挂图）
+        private static CogToolBlock FindFirstToolBlock(object root)
+        {
+            if (root == null) return null;
+            if (root is CogToolBlock tb) return tb;
+            if (root is CogToolGroup tg)
+            {
+                foreach (ICogTool t in tg.Tools) { var r = FindFirstToolBlock(t); if (r != null) return r; }
+            }
+            if (root is CogJob job) return FindFirstToolBlock(job.VisionTool);
+            if (root is CogJobManager mgr)
+            {
+                for (int i = 0; i < mgr.JobCount; i++) { var r = FindFirstToolBlock(mgr.Job(i)); if (r != null) return r; }
+            }
+            return null;
         }
 
         protected override void OnClosed(EventArgs e)
@@ -402,5 +525,12 @@ namespace VppEasyBuilder
             }
             catch { }
         }
+    }
+
+    public class WizardStep
+    {
+        public int Number { get; set; }
+        public string Title { get; set; }
+        public string Hint { get; set; }
     }
 }
