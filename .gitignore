@@ -1,0 +1,26 @@
+# Build outputs
+[Bb]in/
+[Oo]bj/
+
+# Visual Studio
+.vs/
+*.user
+*.suo
+*.userprefs
+*.sln.docstates
+*.swp
+
+# Rider
+.idea/
+
+# NuGet
+packages/
+*.nupkg
+
+# Rebuild artifacts
+*.cache
+*.pdb
+
+# OS
+Thumbs.db
+.DS_Store

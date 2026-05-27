@@ -1,0 +1,157 @@
+<Window x:Class="VppEasyBuilder.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+        xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+        xmlns:local="clr-namespace:VppEasyBuilder"
+        xmlns:wf="clr-namespace:System.Windows.Forms.Integration;assembly=WindowsFormsIntegration"
+        mc:Ignorable="d"
+        Title="AI-Driven VisionPro EasyBuilder"
+        Height="720" Width="1280"
+        Background="#1E1E1E" Foreground="#E0E0E0"
+        WindowStartupLocation="CenterScreen">
+
+    <Window.Resources>
+        <!-- Generic Button Style -->
+        <Style TargetType="Button">
+            <Setter Property="Background" Value="#3E3E42"/>
+            <Setter Property="Foreground" Value="#E0E0E0"/>
+            <Setter Property="BorderBrush" Value="#555555"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Padding" Value="10,5"/>
+            <Setter Property="Margin" Value="0,5"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="3">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" Margin="{TemplateBinding Padding}"/>
+                        </Border>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+            <Style.Triggers>
+                <Trigger Property="IsMouseOver" Value="True">
+                    <Setter Property="Background" Value="#505050"/>
+                </Trigger>
+                <Trigger Property="IsPressed" Value="True">
+                    <Setter Property="Background" Value="#2D2D30"/>
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+
+        <!-- Primary Action Button Style -->
+        <Style x:Key="PrimaryButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+            <Setter Property="Background" Value="#007ACC"/>
+            <Setter Property="BorderBrush" Value="#005A9E"/>
+            <Setter Property="FontWeight" Value="Bold"/>
+            <Style.Triggers>
+                <Trigger Property="IsMouseOver" Value="True">
+                    <Setter Property="Background" Value="#0098FF"/>
+                </Trigger>
+                <Trigger Property="IsPressed" Value="True">
+                    <Setter Property="Background" Value="#005A9E"/>
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+
+        <!-- TextBoxes -->
+        <Style TargetType="TextBox">
+            <Setter Property="Background" Value="#2D2D30"/>
+            <Setter Property="Foreground" Value="#E0E0E0"/>
+            <Setter Property="BorderBrush" Value="#555555"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Padding" Value="5"/>
+            <Setter Property="CaretBrush" Value="#E0E0E0"/>
+        </Style>
+    </Window.Resources>
+
+    <Grid>
+        <Grid.ColumnDefinitions>
+            <!-- Left Panel: 25% -->
+            <ColumnDefinition Width="1*"/>
+            <!-- Center Panel: 50% -->
+            <ColumnDefinition Width="2*"/>
+            <!-- Right Panel: 25% -->
+            <ColumnDefinition Width="1*"/>
+        </Grid.ColumnDefinitions>
+
+        <!-- LEFT PANEL: Wizard & Inputs -->
+        <Border Grid.Column="0" Background="#252526" BorderBrush="#3E3E42" BorderThickness="0,0,1,0" Padding="15">
+            <StackPanel>
+                <TextBlock Text="AI Wizard" FontSize="20" FontWeight="Bold" Margin="0,0,0,20" Foreground="#007ACC"/>
+
+                <!-- Step 1 -->
+                <TextBlock Text="Step 1: VPP &amp; Image Source" FontWeight="SemiBold" Margin="0,0,0,5"/>
+                <Button Content="Open VPP File..." x:Name="BtnOpenVpp" Height="35"/>
+                <TextBlock x:Name="TxtCurrentVpp" Text="No VPP loaded" FontSize="10" Foreground="#AAAAAA" TextTrimming="CharacterEllipsis" Margin="0,2,0,5"/>
+                <Button Content="Load Local Image/Folder" x:Name="BtnLoadImage" Click="BtnLoadImage_Click" Height="35"/>
+
+                <Separator Background="#3E3E42" Margin="0,15"/>
+
+                <!-- Step 2 -->
+                <TextBlock Text="Step 2: AI Requirement" FontWeight="SemiBold" Margin="0,0,0,5"/>
+                <TextBlock Text="Describe the inspection task:" FontSize="11" Foreground="#AAAAAA" Margin="0,0,0,5"/>
+                <TextBox x:Name="TxtAiRequirement" Height="100" TextWrapping="Wrap" AcceptsReturn="True"
+                         Text="Find the scratch on the metal surface"/>
+
+                <Separator Background="#3E3E42" Margin="0,15"/>
+
+                <!-- Step 3 -->
+                <TextBlock Text="Step 3: Action" FontWeight="SemiBold" Margin="0,0,0,5"/>
+                <Button Content="Generate &amp; Run" x:Name="BtnGenerateRun" Style="{StaticResource PrimaryButton}" Height="40" Margin="0,10,0,0"/>
+                <Button Content="Reset Session" x:Name="BtnResetSession" Height="30" Margin="0,5,0,0"/>
+            </StackPanel>
+        </Border>
+
+        <!-- CENTER PANEL: Vision Display -->
+        <Border Grid.Column="1" Background="#1E1E1E" Padding="10">
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="*"/>
+                </Grid.RowDefinitions>
+                <TextBlock Text="VisionPro ToolBlock Edit" FontSize="16" FontWeight="SemiBold" Margin="0,0,0,10"/>
+
+                <!-- WindowsFormsHost & CogToolBlockEditV2 -->
+                <Border Grid.Row="1" BorderBrush="#3E3E42" BorderThickness="2" Background="#000000" CornerRadius="4">
+                    <wf:WindowsFormsHost x:Name="HostDisplay" />
+                </Border>
+            </Grid>
+        </Border>
+
+        <!-- RIGHT PANEL: AI Agent Log & Results -->
+        <Border Grid.Column="2" Background="#252526" BorderBrush="#3E3E42" BorderThickness="1,0,0,0" Padding="15">
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="*"/>
+                </Grid.RowDefinitions>
+
+                <TextBlock Grid.Row="0" Text="Inspection Results" FontSize="20" FontWeight="Bold" Margin="0,0,0,15"/>
+
+                <!-- Pass/Fail Indicator -->
+                <Border Grid.Row="1" Background="#2D2D30" CornerRadius="5" Padding="10" Margin="0,0,0,15">
+                    <StackPanel HorizontalAlignment="Center">
+                        <TextBlock Text="READY" x:Name="TxtStatus" FontSize="24" FontWeight="Bold" Foreground="#FFC107" HorizontalAlignment="Center"/>
+                        <TextBlock Text="Time: 0 ms" x:Name="TxtTimeMetrics" FontSize="12" Foreground="#AAAAAA" HorizontalAlignment="Center" Margin="0,5,0,0"/>
+                    </StackPanel>
+                </Border>
+
+                <TextBlock Grid.Row="2" Text="AI Thought Process Log" FontWeight="SemiBold" Margin="0,0,0,5"/>
+
+                <!-- Log Window -->
+                <TextBox Grid.Row="3" x:Name="TxtAiLog" IsReadOnly="True" TextWrapping="Wrap"
+                         VerticalScrollBarVisibility="Auto"
+                         FontFamily="Consolas" FontSize="11"
+                         Background="#1E1E1E" BorderThickness="1"
+                         Text="Waiting for task..."/>
+            </Grid>
+        </Border>
+    </Grid>
+</Window>
