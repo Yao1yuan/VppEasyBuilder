@@ -35,6 +35,11 @@ namespace VppEasyBuilder
         private List<CogRecordImage> _records = new List<CogRecordImage>();
         private RecordImageRenderer _renderer;
 
+        // claude -p runs with this as its working directory. Anything we want the AI to be
+        // able to Read without an (impossible, non-interactive) permission prompt must live
+        // underneath it. Exported record PNGs go to <WorkspaceDir>\.vpp_exports for that reason.
+        private const string WorkspaceDir = @"C:\Users\yaoyxi\Desktop\Code\VisionPro_Automation_Suite";
+
         public MainWindow()
         {
             InitializeComponent();
@@ -329,7 +334,7 @@ namespace VppEasyBuilder
         {
             try
             {
-                string targetDirectory = @"C:\Users\yaoyxi\Desktop\Code\VisionPro_Automation_Suite";
+                string targetDirectory = WorkspaceDir;
 
                 var process = new Process();
                 process.StartInfo.FileName = "cmd.exe";
@@ -351,11 +356,25 @@ namespace VppEasyBuilder
                     "mcp__visionpro__vpp_extract_script," +
                     "mcp__visionpro__vpp_invoke_method," +
                     "mcp__visionpro__kb_open," +
-                    "mcp__visionpro__kb_search";
+                    "mcp__visionpro__kb_search," +
+                    // Built-in read-only tools, pre-approved so the non-interactive `claude -p`
+                    // session never dead-ends on a permission prompt the WPF chat can't answer.
+                    // A bare tool name whitelists ALL of its calls regardless of file path, so
+                    // the AI can open exported record PNGs and navigate without asking.
+                    "Read,Glob,Grep";
                 string resumeArg = !string.IsNullOrEmpty(_sessionId) ? $" --resume {_sessionId}" : "";
                 process.StartInfo.Arguments = $"/c claude -p --output-format=stream-json --verbose --permission-mode=acceptEdits --allowedTools \"{allowedTools}\"{skillArg}{resumeArg}";
                 process.StartInfo.WorkingDirectory = targetDirectory;
                 process.StartInfo.UseShellExecute = false;
+
+                // Force claude to use the logged-in Pro/Max subscription, NOT API-key billing.
+                // A console ANTHROPIC_API_KEY in the user environment would otherwise be picked
+                // up by the child and bill against pay-as-you-go credits ("Credit balance is too
+                // low"). Scrub it (and the token) for the child only; the rest of the system env
+                // is untouched. Remove() is a no-op if the variable isn't present.
+                process.StartInfo.EnvironmentVariables.Remove("ANTHROPIC_API_KEY");
+                process.StartInfo.EnvironmentVariables.Remove("ANTHROPIC_AUTH_TOKEN");
+
                 process.StartInfo.RedirectStandardInput = true;
                 process.StartInfo.RedirectStandardOutput = true;
                 process.StartInfo.RedirectStandardError = true;
@@ -837,7 +856,10 @@ namespace VppEasyBuilder
 
             try
             {
-                string dir = Path.Combine(Path.GetTempPath(), "VppEasyBuilder");
+                // Export inside the workspace (claude's cwd) so the AI can Read it without a
+                // permission prompt — files under %TEMP% are outside cwd and get blocked in
+                // the non-interactive claude -p session.
+                string dir = Path.Combine(WorkspaceDir, ".vpp_exports");
                 Directory.CreateDirectory(dir);
                 string safe = Regex.Replace(sel.Path, "[^A-Za-z0-9_.-]", "_");
                 if (string.IsNullOrEmpty(safe)) safe = "record";
