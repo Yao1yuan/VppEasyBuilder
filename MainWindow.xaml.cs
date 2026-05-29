@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
@@ -12,6 +11,8 @@ using System.Windows.Controls;
 using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.Text.RegularExpressions;
 using Microsoft.Win32;
 using Cognex.VisionPro;
 using Cognex.VisionPro.ToolBlock;
@@ -23,74 +24,72 @@ namespace VppEasyBuilder
 {
     public partial class MainWindow : Window
     {
-        private object _vppRoot;                                  // 当前根对象：CogJobManager / CogJob / CogToolBlock
-        private System.Windows.Forms.Control _vppEditor;          // 当前 VPP 编辑器控件（动态选择）
+        private object _vppRoot;
+        private System.Windows.Forms.Control _vppEditor;
         private string _vppFilePath = "test.vpp";
         private FileSystemWatcher _vppWatcher;
         private System.Windows.Threading.DispatcherTimer _watcherDebounce;
-        private Process _aiProcess;                                // 当前正在跑的 cmd.exe (含整个 ccr/claude/MCP 子树)
+        private Process _aiProcess;
         private bool _isWaitingForResponse;
         private string _sessionId;
-        private ObservableCollection<WizardStep> _steps;
+        private List<CogRecordImage> _records = new List<CogRecordImage>();
+        private RecordImageRenderer _renderer;
 
         public MainWindow()
         {
             InitializeComponent();
 
-            // 0. 预加载 Cognex 编辑器 DLL，否则反射在 AppDomain 里找不到 *EditV2 类型
             EnsureCognexEditorsLoaded();
-
-            // 1. 加载或创建 VPP（默认建 QuickBuild Project = CogJobManager + 1 个空 CogJob）
             LoadVppFile();
-
-            // 3. 监听 VPP 文件变化 (实现热重载)
             SetupFileWatcher();
-
-            // 4. 初始化向导步骤
-            InitWizardSteps();
 
             BtnGenerateRun.Click += BtnGenerateRun_Click;
             BtnResetSession.Click += BtnResetSession_Click;
             BtnOpenVpp.Click += BtnOpenVpp_Click;
-            BtnPrevStep.Click += (s, e) => MoveStep(-1);
-            BtnNextStep.Click += (s, e) => MoveStep(+1);
-            LstSteps.SelectionChanged += LstSteps_SelectionChanged;
+
+            // Quick Actions
+            BtnActionExplain.Click += (s, e) => SendQuickAction("Explain the purpose and current configuration of the active vision tools.");
+            BtnActionBindings.Click += (s, e) => SendQuickAction("Check all terminal bindings and report any unlinked or broken connections.");
+            BtnActionReload.Click += (s, e) => LoadVppFile();
+
+            // Record Browser
+            BtnRefreshRecords.Click += (s, e) => RefreshRecords();
+            BtnPreview.Click += BtnPreview_Click;
+            BtnSendImage.Click += BtnSendImage_Click;
+            CmbRecords.SelectionChanged += (s, e) => { if (PopupPreview.IsOpen) RenderPreview(); };
+
+            // Enter to send
+            TxtAiRequirement.PreviewKeyDown += TxtAiRequirement_PreviewKeyDown;
 
             UpdateCurrentVppLabel();
         }
 
-        private void InitWizardSteps()
+        private void TxtAiRequirement_PreviewKeyDown(object sender, KeyEventArgs e)
         {
-            _steps = new ObservableCollection<WizardStep>
+            if (e.Key == Key.Enter)
             {
-                new WizardStep { Number = 1, Title = "New Project",       Hint = "Project / product / station" },
-                new WizardStep { Number = 2, Title = "Image Library",     Hint = "Upload OK / NG samples" },
-                new WizardStep { Number = 3, Title = "Define Inspection", Hint = "Describe requirement + draw ROI" },
-                new WizardStep { Number = 4, Title = "AI Generate",       Hint = "Let AI build the VPP" },
-                new WizardStep { Number = 5, Title = "Auto-Validate",     Hint = "Batch-run, confusion matrix" },
-                new WizardStep { Number = 6, Title = "Tune",              Hint = "Tune thresholds on misjudgments" },
-                new WizardStep { Number = 7, Title = "Deploy",            Hint = "Export deployable VPP" },
-            };
-            LstSteps.ItemsSource = _steps;
-            LstSteps.SelectedIndex = 3; // 默认 AI Generate (现阶段唯一已通)
+                if (Keyboard.Modifiers.HasFlag(ModifierKeys.Shift))
+                {
+                    // Allow new line on Shift+Enter
+                    return;
+                }
+                else
+                {
+                    // Send on Enter
+                    e.Handled = true;
+                    if (BtnGenerateRun.IsEnabled)
+                    {
+                        BtnGenerateRun_Click(this, new RoutedEventArgs());
+                    }
+                }
+            }
         }
 
-        private void LstSteps_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        private void SendQuickAction(string prompt)
         {
-            var step = LstSteps.SelectedItem as WizardStep;
-            if (step == null) return;
-            TxtCurrentStepTitle.Text = $"Step {step.Number}: {step.Title}";
-            TxtCurrentStepHint.Text = step.Hint;
-            TxtStepProgress.Text = $"Step {step.Number} / {_steps.Count}";
-            BtnPrevStep.IsEnabled = LstSteps.SelectedIndex > 0;
-            BtnNextStep.IsEnabled = LstSteps.SelectedIndex < _steps.Count - 1;
-        }
-
-        private void MoveStep(int delta)
-        {
-            int next = LstSteps.SelectedIndex + delta;
-            if (next < 0 || next >= _steps.Count) return;
-            LstSteps.SelectedIndex = next;
+            if (_isWaitingForResponse) return;
+            TxtAiRequirement.Text = prompt;
+            BtnGenerateRun_Click(this, new RoutedEventArgs());
         }
 
         private void BtnResetSession_Click(object sender, RoutedEventArgs e)
@@ -143,7 +142,6 @@ namespace VppEasyBuilder
 
                 if (loaded == null)
                 {
-                    // 默认创建一个完整 QuickBuild 项目：CogJobManager + 1 个空 CogJob
                     var mgr = new CogJobManager();
                     var job = new CogJob();
                     mgr.JobAdd(job);
@@ -153,7 +151,11 @@ namespace VppEasyBuilder
 
                 _vppRoot = loaded;
 
-                Application.Current.Dispatcher.Invoke(() => UpdateDisplay());
+                Application.Current.Dispatcher.Invoke(() =>
+                {
+                    UpdateDisplay();
+                    RefreshRecords();
+                });
             }
             catch (Exception ex)
             {
@@ -161,8 +163,6 @@ namespace VppEasyBuilder
             }
         }
 
-        // Cognex 的 *EditV2 控件分布在 Controls / QuickBuild.Controls 等 DLL 里，是按需加载的。
-        // 启动时主动从安装目录加载这些 DLL，否则反射查不到。
         private void EnsureCognexEditorsLoaded()
         {
             string[] candidateDirs =
@@ -170,13 +170,12 @@ namespace VppEasyBuilder
                 @"C:\Program Files\Cognex\VisionPro\ReferencedAssemblies",
                 @"C:\Program Files\Cognex\VisionPro\bin",
             };
-            // 这些 DLL 含根容器对应的 *EditV2 控件
-            // CogToolBlockEditV2 由代码里 `new` 直接触发加载，不需在此列出
+
             string[] editorDlls =
             {
-                "Cognex.VisionPro.QuickBuild.Controls.dll",   // CogJobManagerEditV2 / CogJobEditV2
+                "Cognex.VisionPro.QuickBuild.Controls.dll",
                 "Cognex.VisionPro.QuickBuild.Core.dll",
-                "Cognex.VisionPro.ToolGroup.Controls.dll",    // CogToolGroupEditV2
+                "Cognex.VisionPro.ToolGroup.Controls.dll",
                 "Cognex.VisionPro.Controls.dll",
             };
 
@@ -207,14 +206,10 @@ namespace VppEasyBuilder
             }
         }
 
-        // 根据当前 VPP 根对象类型，动态切换 VisionPro 编辑器控件
         private void UpdateDisplay()
         {
             if (_vppRoot == null) return;
 
-            // 反射查编辑器控件类:
-            //   ToolBlock / Caliper / PMAlign 等用 "{TypeName}EditV2"
-            //   QuickBuild 系列 (CogJobManager, CogJob) 用旧命名 "{TypeName}Edit"
             string baseName = _vppRoot.GetType().Name;
             string[] candidates = { baseName + "EditV2", baseName + "Edit" };
             Type editorType = null;
@@ -242,7 +237,6 @@ namespace VppEasyBuilder
                 LogToUI($"[Warning] No editor control found for type '{_vppRoot.GetType().Name}'. Falling back to ToolBlock view.");
                 if (_vppRoot is CogJobManager mgr && mgr.JobCount > 0)
                 {
-                    // 退而求其次：显示第一个 Job 的 VisionTool
                     var first = mgr.Job(0);
                     if (first.VisionTool is CogToolBlock tb) { ShowToolBlock(tb); return; }
                 }
@@ -287,7 +281,6 @@ namespace VppEasyBuilder
                 NotifyFilter = NotifyFilters.LastWrite
             };
 
-            // Windows 文件保存通常触发 2 个 Changed 事件 (write + close), 防抖 300ms 合并成一次 reload
             _watcherDebounce = new System.Windows.Threading.DispatcherTimer
             {
                 Interval = TimeSpan.FromMilliseconds(300)
@@ -312,7 +305,6 @@ namespace VppEasyBuilder
 
         private async void BtnGenerateRun_Click(object sender, RoutedEventArgs e)
         {
-            // 处理中点击 = 停止当前进程
             if (_isWaitingForResponse)
             {
                 StopAiProcess();
@@ -322,14 +314,14 @@ namespace VppEasyBuilder
             string userText = TxtAiRequirement.Text.Trim();
             if (string.IsNullOrEmpty(userText)) return;
 
-            // 锁定 UI (但保持按钮可点 -> 当 Stop 用)
             _isWaitingForResponse = true;
             BtnGenerateRun.Content = "⏹ Stop";
+            TxtStatus.Text = "Thinking...";
+            TxtStatus.Foreground = new SolidColorBrush(Colors.DarkOrange);
 
             LogToUI($"[User] {userText}");
             TxtAiRequirement.Clear();
 
-            // 在后台线程执行 ccr 命令
             await Task.Run(() => RunCcrCommand(userText));
         }
 
@@ -341,9 +333,6 @@ namespace VppEasyBuilder
 
                 var process = new Process();
                 process.StartInfo.FileName = "cmd.exe";
-                // 使用 -p --output-format=json 获取结构化输出
-                // prompt 通过 stdin 传入，避免 cmd 引号转义问题
-                // 自动加载 visionpro-expert skill
                 string skillPath = Path.Combine(targetDirectory, ".claude", "skills", "visionpro-expert", "skill.md");
                 string skillArg = File.Exists(skillPath) ? $" --system-prompt-file \"{skillPath}\"" : "";
                 string allowedTools =
@@ -374,7 +363,6 @@ namespace VppEasyBuilder
                 process.StartInfo.StandardOutputEncoding = Encoding.UTF8;
                 process.StartInfo.StandardErrorEncoding = Encoding.UTF8;
 
-                // 异步逐行处理 stdout，实时显示进度
                 process.OutputDataReceived += (s, ev) =>
                 {
                     if (string.IsNullOrEmpty(ev.Data)) return;
@@ -387,11 +375,10 @@ namespace VppEasyBuilder
                 };
 
                 process.Start();
-                _aiProcess = process;   // 暴露给 Stop 按钮
+                _aiProcess = process;
                 process.BeginOutputReadLine();
                 process.BeginErrorReadLine();
 
-                // 启动计时器，让用户看到 AI 在工作
                 var stopwatch = Stopwatch.StartNew();
                 var timer = new System.Windows.Threading.DispatcherTimer
                 {
@@ -401,12 +388,11 @@ namespace VppEasyBuilder
                 {
                     timer.Tick += (s, ev) =>
                     {
-                        BtnGenerateRun.Content = $"⏹ Stop ({stopwatch.Elapsed.TotalSeconds:F0}s)";
+                        TxtTimeMetrics.Text = $"{stopwatch.Elapsed.TotalSeconds:F0}s";
                     };
                     timer.Start();
                 });
 
-                // 自动注入当前 VPP 文件路径作为上下文
                 string fullPrompt = prompt;
                 if (!string.IsNullOrEmpty(_vppFilePath) && File.Exists(_vppFilePath))
                 {
@@ -414,7 +400,6 @@ namespace VppEasyBuilder
                     fullPrompt = $"[Context] Current VPP file: {absVppPath}\n\n[User request] {prompt}";
                 }
 
-                // 通过 stdin 用 UTF-8 发送 prompt，避免中文乱码
                 using (var sw = new StreamWriter(process.StandardInput.BaseStream, new UTF8Encoding(false)))
                 {
                     sw.WriteLine(fullPrompt);
@@ -432,13 +417,10 @@ namespace VppEasyBuilder
             finally
             {
                 _aiProcess = null;
-                // 无论成功失败，都解锁按钮
                 UnlockGenerateButton();
             }
         }
 
-        // 杀整个进程树: cmd.exe -> ccr -> claude (node) -> VppDriver.exe
-        // .NET 4.8 没有 Process.Kill(true), 用 taskkill /F /T 走系统调用
         private void StopAiProcess()
         {
             try
@@ -463,18 +445,11 @@ namespace VppEasyBuilder
                     killer.Start();
                     killer.WaitForExit(3000);
                 }
-                // process.WaitForExit() 在 RunCcrCommand 里会立即返回, finally 块会重置 UI
             }
             catch (Exception ex)
             {
                 LogToUI($"[Error] Stop failed: {ex.Message}");
             }
-        }
-
-        private string EscapeForCmd(string input)
-        {
-            // 转义双引号，防止 cmd 解析错误
-            return input.Replace("\"", "\\\"");
         }
 
         private void HandleStreamEvent(string line)
@@ -505,14 +480,12 @@ namespace VppEasyBuilder
                         {
                             string toolName = item["name"]?.ToString();
 
-                            // AI 想问用户问题 -> 弹醒目块, 自动 stop, 聚焦输入框
                             if (toolName == "AskUserQuestion")
                             {
                                 HandleAiQuestion(item["input"] as JObject);
                                 return;
                             }
 
-                            // 去掉 mcp__visionpro__ 前缀让 log 短一点
                             string shortName = toolName?.StartsWith("mcp__visionpro__") == true
                                 ? toolName.Substring("mcp__visionpro__".Length)
                                 : toolName;
@@ -555,12 +528,10 @@ namespace VppEasyBuilder
             }
             catch
             {
-                // 非 JSON 行（路由日志、警告等），原样显示
                 LogToUI($"[Raw] {Truncate(line, 300)}");
             }
         }
 
-        // 把 tool_use 的 input JSON 拍成单行可读字串
         private static string FormatToolArgs(JObject input)
         {
             if (input == null) return "";
@@ -589,23 +560,23 @@ namespace VppEasyBuilder
             Application.Current.Dispatcher.Invoke(() =>
             {
                 BtnGenerateRun.IsEnabled = true;
-                BtnGenerateRun.Content = "Generate & Run";
+                BtnGenerateRun.Content = "Send 🚀";
+                TxtStatus.Text = "Ready";
+                TxtStatus.Foreground = new SolidColorBrush(Color.FromRgb(106, 153, 85)); // Green
             });
         }
 
-        // ===== 富文本 log 配色 (一处定义,全文复用) =====
-        private static readonly Brush ColorUser    = new SolidColorBrush(Color.FromRgb(78, 201, 176));   // teal
-        private static readonly Brush ColorAi      = new SolidColorBrush(Color.FromRgb(86, 156, 214));   // blue
-        private static readonly Brush ColorTool    = new SolidColorBrush(Color.FromRgb(197, 134, 192));  // mauve
-        private static readonly Brush ColorOk      = new SolidColorBrush(Color.FromRgb(106, 153, 85));   // green
-        private static readonly Brush ColorError   = new SolidColorBrush(Color.FromRgb(244, 71, 71));    // red
-        private static readonly Brush ColorSystem  = new SolidColorBrush(Color.FromRgb(130, 130, 130));  // gray
-        private static readonly Brush ColorFinal   = new SolidColorBrush(Color.FromRgb(220, 220, 170));  // soft yellow
-        private static readonly Brush ColorBody    = new SolidColorBrush(Color.FromRgb(220, 220, 220));  // light
-        private static readonly Brush ColorDim     = new SolidColorBrush(Color.FromRgb(110, 110, 110));  // dim gray
+        private static readonly Brush ColorUser    = new SolidColorBrush(Color.FromRgb(78, 201, 176));
+        private static readonly Brush ColorAi      = new SolidColorBrush(Color.FromRgb(86, 156, 214));
+        private static readonly Brush ColorTool    = new SolidColorBrush(Color.FromRgb(197, 134, 192));
+        private static readonly Brush ColorOk      = new SolidColorBrush(Color.FromRgb(106, 153, 85));
+        private static readonly Brush ColorError   = new SolidColorBrush(Color.FromRgb(244, 71, 71));
+        private static readonly Brush ColorSystem  = new SolidColorBrush(Color.FromRgb(130, 130, 130));
+        private static readonly Brush ColorFinal   = new SolidColorBrush(Color.FromRgb(220, 220, 170));
+        private static readonly Brush ColorBody    = new SolidColorBrush(Color.FromRgb(220, 220, 220));
+        private static readonly Brush ColorDim     = new SolidColorBrush(Color.FromRgb(110, 110, 110));
         private static readonly FontFamily MonoFont = new FontFamily("Consolas");
 
-        // 把 "[Tag] body" 拆成 (tag, body) 两段并按 tag 着色
         private void LogToUI(string msg)
         {
             Application.Current.Dispatcher.Invoke(() =>
@@ -620,7 +591,6 @@ namespace VppEasyBuilder
         {
             var para = new Paragraph { Margin = new Thickness(0, 1, 0, 1) };
 
-            // 缩进的 tool 结果行: "   ↳ [OK] ..." / "   ↳ [Error] ..."
             if (msg.StartsWith("   ↳ [OK]"))
             {
                 para.Margin = new Thickness(20, 0, 0, 0);
@@ -642,7 +612,6 @@ namespace VppEasyBuilder
                 return para;
             }
 
-            // 标准 "[Tag] body" 行
             int closeIdx = msg.StartsWith("[") ? msg.IndexOf(']') : -1;
             if (closeIdx > 0)
             {
@@ -652,7 +621,6 @@ namespace VppEasyBuilder
                 return para;
             }
 
-            // 兜底
             para.Inlines.Add(new Run(msg) { Foreground = ColorBody });
             return para;
         }
@@ -698,7 +666,6 @@ namespace VppEasyBuilder
             }
         }
 
-        // AI 调 AskUserQuestion 时弹出醒目提示, 自动 stop, 聚焦输入框
         private void HandleAiQuestion(JObject input)
         {
             Application.Current.Dispatcher.Invoke(() =>
@@ -745,7 +712,7 @@ namespace VppEasyBuilder
                             });
                     }
                 }
-                block.Inlines.Add(new Run("\n\n→ Type your answer below and click Generate to resume.")
+                block.Inlines.Add(new Run("\n\n→ Type your answer below and click Send to resume.")
                 {
                     FontStyle = FontStyles.Italic,
                     Foreground = new SolidColorBrush(Color.FromRgb(140, 200, 110))
@@ -753,11 +720,175 @@ namespace VppEasyBuilder
                 RtbAiLog.Document.Blocks.Add(block);
                 RtbAiLog.ScrollToEnd();
 
-                // 杀掉当前 AI 进程, 等用户输入答案
                 StopAiProcess();
                 TxtAiRequirement.Focus();
                 Keyboard.Focus(TxtAiRequirement);
             });
+        }
+
+        // ============= Record Browser =============
+
+        /// <summary>
+        /// Walks the run-record tree of the loaded VPP, collects every image node,
+        /// and repopulates the dropdown. Must be called on the UI thread.
+        /// </summary>
+        private void RefreshRecords()
+        {
+            try
+            {
+                _records = RecordImageCollector.Collect(_vppRoot);
+            }
+            catch (Exception ex)
+            {
+                _records = new List<CogRecordImage>();
+                LogToUI($"[Warning] Record scan failed: {ex.Message}");
+            }
+
+            CmbRecords.ItemsSource = null;
+            CmbRecords.ItemsSource = _records;
+            CmbRecords.DisplayMemberPath = nameof(CogRecordImage.Display);
+
+            if (_records.Count > 0)
+            {
+                CmbRecords.SelectedIndex = 0;
+                TxtRecordCount.Text = $"{_records.Count} image record(s)";
+            }
+            else
+            {
+                TxtRecordCount.Text = "no image records (run the tool first)";
+                PopupPreview.IsOpen = false;
+            }
+
+            bool hasRecords = _records.Count > 0;
+            BtnPreview.IsEnabled = hasRecords;
+            BtnSendImage.IsEnabled = hasRecords;
+
+            if (PopupPreview.IsOpen) RenderPreview();
+        }
+
+        private void BtnPreview_Click(object sender, RoutedEventArgs e)
+        {
+            PopupPreview.IsOpen = !PopupPreview.IsOpen;
+            if (PopupPreview.IsOpen) RenderPreview();
+        }
+
+        private void RenderPreview()
+        {
+            var sel = CmbRecords.SelectedItem as CogRecordImage;
+            if (sel?.Record == null)
+            {
+                ImgPreview.Source = null;
+                TxtPreviewPath.Text = "(no selection)";
+                return;
+            }
+
+            try
+            {
+                using (var bmp = GetDisplayBitmap(sel, out bool annotated))
+                {
+                    if (bmp == null)
+                    {
+                        ImgPreview.Source = null;
+                        TxtPreviewPath.Text = $"{sel.Path}  (no image)";
+                        return;
+                    }
+                    ImgPreview.Source = ToBitmapImage(bmp);
+                    TxtPreviewPath.Text = annotated ? $"{sel.Path}  [with graphics]" : $"{sel.Path}  [raw image]";
+                }
+            }
+            catch (Exception ex)
+            {
+                ImgPreview.Source = null;
+                TxtPreviewPath.Text = $"Preview failed: {ex.Message}";
+            }
+        }
+
+        /// <summary>
+        /// Returns the selected record rendered as a bitmap. Prefers the annotated composite
+        /// (image + graphic subrecords) via CogRecordDisplay; falls back to the raw image
+        /// pixels if the display render fails. Caller owns/disposes the returned bitmap.
+        /// </summary>
+        private System.Drawing.Bitmap GetDisplayBitmap(CogRecordImage sel, out bool annotated)
+        {
+            annotated = false;
+            try
+            {
+                if (_renderer == null) _renderer = new RecordImageRenderer();
+                var bmp = _renderer.RenderAnnotated(sel.Record);
+                annotated = true;
+                return bmp;
+            }
+            catch (Exception ex)
+            {
+                LogToUI($"[Warning] Annotated render failed, falling back to raw image: {ex.Message}");
+            }
+
+            return sel.Image?.ToBitmap();
+        }
+
+        private void BtnSendImage_Click(object sender, RoutedEventArgs e)
+        {
+            var sel = CmbRecords.SelectedItem as CogRecordImage;
+            if (sel?.Record == null)
+            {
+                LogToUI("[System] No image record selected.");
+                return;
+            }
+
+            try
+            {
+                string dir = Path.Combine(Path.GetTempPath(), "VppEasyBuilder");
+                Directory.CreateDirectory(dir);
+                string safe = Regex.Replace(sel.Path, "[^A-Za-z0-9_.-]", "_");
+                if (string.IsNullOrEmpty(safe)) safe = "record";
+                string pngPath = Path.Combine(dir, safe + ".png");
+
+                bool annotated;
+                using (var bmp = GetDisplayBitmap(sel, out annotated))
+                {
+                    if (bmp == null)
+                    {
+                        LogToUI("[Error] Selected record has no renderable image.");
+                        return;
+                    }
+                    bmp.Save(pngPath, System.Drawing.Imaging.ImageFormat.Png);
+                }
+
+                string graphicsNote = annotated
+                    ? "（含工具标注图形，如 blob 边界、卡尺等）"
+                    : "（仅原始图像，无标注图形）";
+                string prompt =
+                    $"请分析这张 VisionPro 运行记录图像{graphicsNote}：\n" +
+                    $"- 记录路径 (record path): {sel.Path}\n" +
+                    $"- 已导出本地文件 (exported PNG): {pngPath}\n\n" +
+                    $"我的要求：";
+
+                TxtAiRequirement.Text = prompt;
+                TxtAiRequirement.Focus();
+                TxtAiRequirement.CaretIndex = TxtAiRequirement.Text.Length;
+
+                LogToUI($"[System] Exported '{sel.Path}' -> {pngPath}");
+            }
+            catch (Exception ex)
+            {
+                LogToUI($"[Error] Failed to export image: {ex.Message}");
+            }
+        }
+
+        private static BitmapImage ToBitmapImage(System.Drawing.Bitmap bmp)
+        {
+            using (var ms = new MemoryStream())
+            {
+                bmp.Save(ms, System.Drawing.Imaging.ImageFormat.Png);
+                ms.Position = 0;
+                var bi = new BitmapImage();
+                bi.BeginInit();
+                bi.CacheOption = BitmapCacheOption.OnLoad;
+                bi.StreamSource = ms;
+                bi.EndInit();
+                bi.Freeze();
+                return bi;
+            }
         }
 
         protected override void OnClosed(EventArgs e)
@@ -768,13 +899,11 @@ namespace VppEasyBuilder
                 _vppWatcher?.Dispose();
             }
             catch { }
+            try
+            {
+                _renderer?.Dispose();
+            }
+            catch { }
         }
-    }
-
-    public class WizardStep
-    {
-        public int Number { get; set; }
-        public string Title { get; set; }
-        public string Hint { get; set; }
     }
 }

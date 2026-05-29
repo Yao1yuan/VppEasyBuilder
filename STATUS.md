@@ -1,53 +1,47 @@
 # VppEasyBuilder — Development Status
 
-AI-driven frontend for the Cognex VisionPro MCP server. WPF + .NET 4.8 + x64.
+AI-driven Copilot for the Cognex VisionPro MCP server. WPF + .NET 4.8 + x64.
+
+## Product Pivot: VisionPro Copilot
+We have pivoted the product positioning from a "No-Code 7-Step Wizard for operators" to an "Accelerator/Copilot for Vision Engineers". 
+The goal is to provide a 10x development experience for professionals who understand VisionPro but want to bypass tedious UI clicking, property searching, and manual script writing.
 
 ## Recent work (committed)
 
-### v0.2 — 3-pane EasyBuild-style UI + QuickBuild support
-- Restructured `MainWindow` into 3 columns: Wizard / Workspace / AI panel
-- 7-step wizard (`New Project` → `Image Library` → `Define Inspection` → `AI Generate` → `Auto-Validate` → `Tune` → `Deploy`) with Prev/Next nav and progress indicator
-- VPP root no longer hard-coded to `CogToolBlock` — supports any of `CogJobManager` / `CogJob` / `CogToolBlock`
-- Default new project = `CogJobManager + 1 empty CogJob`
-- Editor control auto-selected via reflection (`{TypeName}EditV2`); graceful fallback to ToolBlock view
-- Added `Cognex.VisionPro.QuickBuild.Core` / `Cognex.VisionPro.QuickBuild.Controls` references
+### v0.2.1 — Pivot to Copilot Architecture (Current)
+- Ripped out the 7-step wizard and static workspace.
+- Adopted a compact, chat-centric interface (similar to Cursor/GitHub Copilot).
+- Focus on context awareness: AI always knows the currently loaded VPP.
+- Added quick action macros and Enter-to-send support for chat input.
 
 ### v0.1 — AI streaming integration
 - Spawns `claude -p` (or `ccr code -p`) via stdio with `--output-format=stream-json --verbose`
 - Streams events in real time (`[AI]`, `[Tool] Calling X...`, `[Tool] OK`, `[Final]`)
-- DispatcherTimer shows elapsed seconds on Generate button
 - UTF-8 stdin/stdout so Chinese prompts and outputs don't corrupt
 - Session resume via `--resume <session_id>` to preserve context across requests
-- Auto-injects current VPP file path into prompt context
-- Open VPP picker + FileSystemWatcher hot-reload
-- Reset Session button to start fresh conversations
 - `--allowedTools` whitelists all 16 visionpro MCP tools (no prompt approval needed)
 
-## MVP roadmap
+## MVP roadmap (Copilot Approach)
 
 | Stage | Status | Notes |
 |---|---|---|
-| **A** 3-pane layout + wizard skeleton | done | v0.2 |
-| **B** Image Library (drag-drop, OK/NG buckets, thumbnails) | todo | Step 2 workspace |
-| **C** ROI overlay editor (draw rect on image, feed coords to prompt) | todo | Step 3 workspace |
-| **D** Auto-Validate executor (batch run, confusion matrix) | todo | Step 5 workspace, uses `vpp_run_tool` in a loop |
-| **E** Mis-judgment feedback loop (mark wrong → re-prompt AI to tune) | todo | Step 6 workspace |
-| **F** Project export/import (`.vpa` zip with vpp + images + meta) | todo | Step 7 workspace |
+| **A** UI Redesign | done | Removed wizard, implemented chat-focused side-panel UI. |
+| **B** Record Browser | done | Walk the ICogRecord run-record tree of the loaded VPP, list every ICogImage node in a dropdown. Select → preview thumbnail + export PNG to %TEMP%\VppEasyBuilder + inject record path & PNG path into the AI prompt. (Replaces the dropped "auto-detect selected tool block" idea.) |
+| **C** Quick Actions | done | Added macro buttons for common tasks (Explain, Check Bindings). |
+| **D** Hot-Reload Integration | todo | Ensure changes made by MCP driver immediately refresh the VisionPro display without blocking UI. |
+
+### Record Browser — implementation notes
+- `Models/RecordImageCollector.cs`: read-only recursive walk. `ICogTool.CreateLastRunRecord()` → `ICogRecord`; recurse `.SubRecords`, collect nodes whose `.Content is ICogImage`; path = dotted `.RecordKey` chain. The DTO keeps the **ICogRecord** (not just the bare image) so graphics can be composited.
+- `Models/RecordImageRenderer.cs`: renders **image + graphic annotations** (blob boundaries, calipers, fixtures…) by feeding the record to a headless off-screen `CogRecordDisplay` and calling `CreateContentBitmap(CogDisplayContentBitmapConstants.Image, …)`. Falls back to raw `ICogImage.ToBitmap()` if the display render fails. Reason: the raw image and its overlay graphics are stored separately in the record tree; `ToBitmap()` alone omits the annotations.
+- API symbols verified against offline KB **and** by reflecting the actual DLLs (zero-hallucination): `CreateLastRunRecord`, `ICogRecord.{RecordKey,Content,SubRecords,Annotation}`, `ICogImage.ToBitmap()`, `Cognex.VisionPro.CogRecordDisplay` (base `CogDisplay`) `.Record`/`.Fit(bool)`, `CogDisplay.CreateContentBitmap(...)`, `CogDisplayContentBitmapConstants.Image`.
+- **Caveat:** last-run records only exist *after a tool runs*. Run inside the embedded editor (or via the MCP `vpp_run_tool`) then hit 🔄 Refresh. A freshly loaded VPP shows "no image records" until something runs.
 
 ## Key files
 
 | File | What |
 |---|---|
-| `MainWindow.xaml` | 3-column layout, wizard ListBox, toolbar, AI panel |
-| `MainWindow.xaml.cs` | `WizardStep` model, `LoadVppFile`, `UpdateDisplay` (reflection-based editor), `RunCcrCommand` (CLI bridge), `HandleStreamEvent` (JSON parser), `FindFirstToolBlock` |
-| `VppEasyBuilder.csproj` | Net48 x64, Cognex SDK refs (Core/Display/QuickBuild.*), Newtonsoft.Json |
-
-## Build / Run
-
-1. Requires Cognex VisionPro SDK installed at default location (`C:\Program Files\Cognex\VisionPro\`)
-2. Requires `claude` CLI (or `ccr code`) on PATH for AI integration
-3. `dotnet build` or open the `.sln` in Visual Studio and F5
-4. First run with no `test.vpp` will auto-create a `CogJobManager + CogJob` skeleton
+| `MainWindow.xaml` | Copilot-style layout (VisionPro Host left, Copilot Panel right). |
+| `MainWindow.xaml.cs` | VPP loading, CLI bridge, JSON parsing, UI state management. |
 
 ## Companion repo
 
