@@ -6,6 +6,7 @@ using System.Linq;
 using System.Reflection;
 using System.Text;
 using System.Threading.Tasks;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Documents;
@@ -32,18 +33,22 @@ namespace VppEasyBuilder
         private Process _aiProcess;
         private bool _isWaitingForResponse;
         private string _sessionId;
+        private string _lastAiText = "";
         private List<CogRecordImage> _records = new List<CogRecordImage>();
         private RecordImageRenderer _renderer;
 
-        // claude -p runs with this as its working directory. Anything we want the AI to be
-        // able to Read without an (impossible, non-interactive) permission prompt must live
-        // underneath it. Exported record PNGs go to <WorkspaceDir>\.vpp_exports for that reason.
-        private const string WorkspaceDir = @"C:\Users\yaoyxi\Desktop\Code\VisionPro_Automation_Suite";
+        // BYOK provider settings (endpoint / API key / model). Loaded at startup, re-loaded
+        // whenever the Settings dialog commits. claude -p runs with AppPaths.Workspace as its cwd;
+        // anything the AI must Read without a (non-interactive, impossible) permission prompt — e.g.
+        // exported record PNGs — lives under there (AppPaths.Exports).
+        private AppSettings _settings = AppSettings.Load();
 
         public MainWindow()
         {
             InitializeComponent();
 
+            AppPaths.EnsureDirectories();
+            EnsureMcpConfig();
             EnsureCognexEditorsLoaded();
             LoadVppFile();
             SetupFileWatcher();
@@ -51,14 +56,12 @@ namespace VppEasyBuilder
             BtnGenerateRun.Click += BtnGenerateRun_Click;
             BtnResetSession.Click += BtnResetSession_Click;
             BtnOpenVpp.Click += BtnOpenVpp_Click;
-
-            // Quick Actions
-            BtnActionExplain.Click += (s, e) => SendQuickAction("Explain the purpose and current configuration of the active vision tools.");
-            BtnActionBindings.Click += (s, e) => SendQuickAction("Check all terminal bindings and report any unlinked or broken connections.");
-            BtnActionReload.Click += (s, e) => LoadVppFile();
+            BtnSettings.Click += BtnSettings_Click;
 
             // Record Browser
-            BtnRefreshRecords.Click += (s, e) => RefreshRecords();
+            // Refresh = re-scan; run only if nothing is found (running an acquisition-mode job with
+            // no camera would wipe the image the .vpp shipped with — see RefreshSmart).
+            BtnRefreshRecords.Click += (s, e) => RefreshSmart(allowRun: true);
             BtnPreview.Click += BtnPreview_Click;
             BtnSendImage.Click += BtnSendImage_Click;
             CmbRecords.SelectionChanged += (s, e) => { if (PopupPreview.IsOpen) RenderPreview(); };
@@ -67,6 +70,83 @@ namespace VppEasyBuilder
             TxtAiRequirement.PreviewKeyDown += TxtAiRequirement_PreviewKeyDown;
 
             UpdateCurrentVppLabel();
+            Preflight();
+
+            // Let App's global exception handlers surface errors in this chat log.
+            App.UiLog = msg => LogToUI(msg);
+        }
+
+        // ---- Native title bar theming (the non-client area WPF doesn't style) ----
+        [DllImport("dwmapi.dll", PreserveSig = true)]
+        private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
+
+        private const int DWMWA_USE_IMMERSIVE_DARK_MODE = 20; // 19 on Win10 1809–1909
+        private const int DWMWA_BORDER_COLOR  = 34; // Win11 22000+
+        private const int DWMWA_CAPTION_COLOR = 35; // Win11 22000+
+        private const int DWMWA_TEXT_COLOR    = 36; // Win11 22000+
+
+        // COLORREF is 0x00BBGGRR. Match the app's dark surface so the title bar blends in.
+        private static int Rgb(byte r, byte g, byte b) => r | (g << 8) | (b << 16);
+
+        protected override void OnSourceInitialized(EventArgs e)
+        {
+            base.OnSourceInitialized(e);
+            try
+            {
+                IntPtr hwnd = new System.Windows.Interop.WindowInteropHelper(this).Handle;
+
+                int on = 1;
+                if (DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, ref on, sizeof(int)) != 0)
+                    DwmSetWindowAttribute(hwnd, 19, ref on, sizeof(int)); // older Win10 attribute index
+
+                // Win11-only: tint the caption/border to the dark palette (ignored/handled on older OS).
+                int caption = Rgb(0x16, 0x1A, 0x23); // Surface
+                int border  = Rgb(0x2A, 0x31, 0x40); // BorderSubtle
+                int text    = Rgb(0xE6, 0xE9, 0xEF); // TextPrimary
+                DwmSetWindowAttribute(hwnd, DWMWA_CAPTION_COLOR, ref caption, sizeof(int));
+                DwmSetWindowAttribute(hwnd, DWMWA_BORDER_COLOR,  ref border,  sizeof(int));
+                DwmSetWindowAttribute(hwnd, DWMWA_TEXT_COLOR,    ref text,    sizeof(int));
+            }
+            catch { /* DWM unavailable (older OS) — keep default chrome */ }
+        }
+
+        /// <summary>
+        /// (Re)generates the workspace .mcp.json so claude can spawn the MCP driver. The absolute
+        /// driver path is machine-specific, so this runs at startup and after any settings change.
+        /// </summary>
+        private void EnsureMcpConfig()
+        {
+            string? driver = AppPaths.ResolveDriverExe(_settings.DriverPath);
+            if (driver == null)
+            {
+                LogToUI("[System Error] VppDriver.exe not found. Set its path in ⚙ Settings, " +
+                        "or place it in the install 'driver' folder.");
+                return;
+            }
+            try { McpConfig.Write(AppPaths.McpConfigFile, driver); }
+            catch (Exception ex) { LogToUI($"[System Error] Failed to write MCP config: {ex.Message}"); }
+        }
+
+        /// <summary>Surfaces missing prerequisites as friendly chat messages instead of cryptic failures.</summary>
+        private void Preflight()
+        {
+            if (!_settings.HasApiKey)
+                LogToUI("[System] No API key set. Open ⚙ Settings to enter your Anthropic-compatible " +
+                        "API key (and optional Base URL / Model) before sending.");
+            if (AppPaths.SkillFile == null)
+                LogToUI("[System] Expert skill file not bundled (assets\\skills\\...); the AI will run " +
+                        "without the VisionPro system prompt.");
+        }
+
+        private void BtnSettings_Click(object sender, RoutedEventArgs e)
+        {
+            var dlg = new SettingsWindow(AppSettings.Load()) { Owner = this };
+            if (dlg.ShowDialog() == true)
+            {
+                _settings = AppSettings.Load();
+                EnsureMcpConfig();
+                LogToUI("[System] Settings saved.");
+            }
         }
 
         private void TxtAiRequirement_PreviewKeyDown(object sender, KeyEventArgs e)
@@ -88,13 +168,6 @@ namespace VppEasyBuilder
                     }
                 }
             }
-        }
-
-        private void SendQuickAction(string prompt)
-        {
-            if (_isWaitingForResponse) return;
-            TxtAiRequirement.Text = prompt;
-            BtnGenerateRun_Click(this, new RoutedEventArgs());
         }
 
         private void BtnResetSession_Click(object sender, RoutedEventArgs e)
@@ -135,7 +208,15 @@ namespace VppEasyBuilder
             });
         }
 
-        private void LoadVppFile()
+        /// <param name="autoRun">
+        /// When true, the freshly loaded pipeline is executed once so its run-record images exist.
+        /// Image records come from <c>CreateLastRunRecord()</c> — live, in-memory run state, NOT data
+        /// stored in the .vpp. A file loaded from disk has never been run in this process, so without
+        /// this it would show "no records" (and switching back to a previously-viewed VPP would too,
+        /// because the earlier run results belonged to a now-discarded object instance).
+        /// The MCP-driven watcher reload passes false: it trusts the run state the AI just produced.
+        /// </param>
+        private void LoadVppFile(bool autoRun = true)
         {
             try
             {
@@ -158,13 +239,54 @@ namespace VppEasyBuilder
 
                 Application.Current.Dispatcher.Invoke(() =>
                 {
+                    // Collect images BEFORE attaching the editor: binding a CogJobManagerEdit to the
+                    // manager re-initializes the job's acquisition and clears the image the .vpp
+                    // shipped with (the driver, which has no editor, keeps it). We capture the
+                    // ICogImage references while the freshly-deserialized graph is still pristine.
+                    RefreshSmart(allowRun: autoRun);
                     UpdateDisplay();
-                    RefreshRecords();
                 });
             }
             catch (Exception ex)
             {
                 LogToUI($"[Error Loading VPP] {ex.Message}");
+            }
+        }
+
+        /// <summary>
+        /// Collect images first, and only run the pipeline if that found nothing. Order matters:
+        /// for an acquisition-mode job (image-database/camera source) calling Run() begins a cycle
+        /// that CLEARS the current input image before trying to acquire — and if acquisition fails
+        /// (no camera/AcqFifo on this machine) it wipes the image the .vpp shipped with. So we never
+        /// run when there's already an image to show; we only run as a fallback for pipelines that
+        /// genuinely need a run to produce one.
+        /// </summary>
+        private void RefreshSmart(bool allowRun)
+        {
+            RefreshRecords();
+            if (allowRun && _records.Count == 0)
+            {
+                TryRunRoot();
+                RefreshRecords();
+            }
+        }
+
+        /// <summary>Best-effort run of the root object, mirroring the driver's run semantics.</summary>
+        private void TryRunRoot()
+        {
+            if (_vppRoot == null) return;
+            try
+            {
+                switch (_vppRoot)
+                {
+                    case CogJobManager mgr: mgr.Run(); break;
+                    case CogJob job: job.Run(); break;
+                    case ICogTool tool: tool.Run(); break;
+                }
+            }
+            catch (Exception ex)
+            {
+                LogToUI($"[System] Pipeline not auto-run ({ex.Message}). Configure an image source, then click 🔄 Refresh.");
             }
         }
 
@@ -176,39 +298,43 @@ namespace VppEasyBuilder
                 @"C:\Program Files\Cognex\VisionPro\bin",
             };
 
-            string[] editorDlls =
+            // Preload EVERY Cognex.VisionPro.* assembly BEFORE any .vpp is deserialized. This is
+            // critical, not cosmetic: CogSerializer silently DROPS any tool whose defining assembly
+            // isn't loaded yet. With only a handful of assemblies referenced, a customer VPP that uses
+            // e.g. CogImageConvertTool (Cognex.VisionPro.ImageProcessing) or CogBlobTool loses those
+            // tools — and their images — on load (the tool, its InputImage, everything just vanishes,
+            // and the editor can later crash trying to display the half-built graph). We can't predict
+            // which tools a given VPP contains, so we load the whole canonical assembly set up front.
+            var existingDirs = candidateDirs.Where(Directory.Exists).ToList();
+            if (existingDirs.Count == 0)
             {
-                "Cognex.VisionPro.QuickBuild.Controls.dll",
-                "Cognex.VisionPro.QuickBuild.Core.dll",
-                "Cognex.VisionPro.ToolGroup.Controls.dll",
-                "Cognex.VisionPro.Controls.dll",
-            };
+                LogToUI("[Warning] Cognex assembly folders not found — VPP tools may fail to load.");
+                return;
+            }
 
             var loaded = new HashSet<string>(
                 AppDomain.CurrentDomain.GetAssemblies().Select(a => a.GetName().Name),
                 StringComparer.OrdinalIgnoreCase);
 
-            foreach (string dll in editorDlls)
+            int count = 0;
+            // Scan ALL candidate folders: ReferencedAssemblies holds the public API set, but some tool
+            // implementation assemblies (e.g. the one defining CogImageConvertTool) live only under bin.
+            foreach (string dir in existingDirs)
             {
-                string baseName = Path.GetFileNameWithoutExtension(dll);
-                if (loaded.Contains(baseName)) continue;
-
-                foreach (string dir in candidateDirs)
+                foreach (string full in Directory.GetFiles(dir, "Cognex.VisionPro*.dll"))
                 {
-                    string full = Path.Combine(dir, dll);
-                    if (!File.Exists(full)) continue;
+                    string baseName = Path.GetFileNameWithoutExtension(full);
+                    if (loaded.Contains(baseName)) continue;
                     try
                     {
                         Assembly.LoadFrom(full);
                         loaded.Add(baseName);
-                        break;
+                        count++;
                     }
-                    catch (Exception ex)
-                    {
-                        LogToUI($"[Warning] Failed to load {dll}: {ex.Message}");
-                    }
+                    catch { /* some assemblies can't load standalone (native deps); skip — not all are needed */ }
                 }
             }
+            if (count > 0) LogToUI($"[System] Preloaded {count} Cognex assemblies for full VPP type resolution.");
         }
 
         private void UpdateDisplay()
@@ -256,8 +382,12 @@ namespace VppEasyBuilder
                 var subjectProp = editorType.GetProperty("Subject");
                 if (subjectProp != null) subjectProp.SetValue(editor, _vppRoot);
 
+                // Dispose the previous editor before swapping; otherwise each VPP switch leaks a
+                // WinForms control (and its bound, now-stale tool graph).
+                var old = _vppEditor;
                 _vppEditor = editor;
                 HostDisplay.Child = editor;
+                try { old?.Dispose(); } catch { }
                 LogToUI($"[System] Loaded {_vppRoot.GetType().Name} into {editorType.Name}.");
             }
             catch (Exception ex)
@@ -294,7 +424,7 @@ namespace VppEasyBuilder
             {
                 _watcherDebounce.Stop();
                 LogToUI($"[System] VPP file updated by MCP Server. Reloading UI...");
-                LoadVppFile();
+                LoadVppFile(autoRun: false);
             };
 
             _vppWatcher.Changed += (s, e) =>
@@ -319,10 +449,18 @@ namespace VppEasyBuilder
             string userText = TxtAiRequirement.Text.Trim();
             if (string.IsNullOrEmpty(userText)) return;
 
+            if (!_settings.HasApiKey)
+            {
+                LogToUI("[System] Please set your API key in ⚙ Settings first.");
+                return;
+            }
+
             _isWaitingForResponse = true;
+            _lastAiText = "";
             BtnGenerateRun.Content = "⏹ Stop";
-            TxtStatus.Text = "Thinking...";
-            TxtStatus.Foreground = new SolidColorBrush(Colors.DarkOrange);
+            TxtStatus.Text = "Thinking…";
+            TxtStatus.Foreground = ColorAccent;
+            DotStatus.Fill = ColorAccent;
 
             LogToUI($"[User] {userText}");
             TxtAiRequirement.Clear();
@@ -334,46 +472,41 @@ namespace VppEasyBuilder
         {
             try
             {
-                string targetDirectory = WorkspaceDir;
+                string targetDirectory = AppPaths.Workspace;
 
                 var process = new Process();
                 process.StartInfo.FileName = "cmd.exe";
-                string skillPath = Path.Combine(targetDirectory, ".claude", "skills", "visionpro-expert", "skill.md");
-                string skillArg = File.Exists(skillPath) ? $" --system-prompt-file \"{skillPath}\"" : "";
-                string allowedTools =
-                    "mcp__visionpro__vpp_load_file," +
-                    "mcp__visionpro__vpp_add_tool," +
-                    "mcp__visionpro__vpp_remove_tool," +
-                    "mcp__visionpro__vpp_run_tool," +
-                    "mcp__visionpro__vpp_list_tools," +
-                    "mcp__visionpro__vpp_set_property," +
-                    "mcp__visionpro__vpp_get_property," +
-                    "mcp__visionpro__vpp_add_terminal," +
-                    "mcp__visionpro__vpp_add_binding," +
-                    "mcp__visionpro__vpp_remove_binding," +
-                    "mcp__visionpro__vpp_add_item," +
-                    "mcp__visionpro__vpp_inject_script," +
-                    "mcp__visionpro__vpp_extract_script," +
-                    "mcp__visionpro__vpp_invoke_method," +
-                    "mcp__visionpro__kb_open," +
-                    "mcp__visionpro__kb_search," +
-                    // Built-in read-only tools, pre-approved so the non-interactive `claude -p`
-                    // session never dead-ends on a permission prompt the WPF chat can't answer.
-                    // A bare tool name whitelists ALL of its calls regardless of file path, so
-                    // the AI can open exported record PNGs and navigate without asking.
-                    "Read,Glob,Grep";
+                string? skillPath = AppPaths.SkillFile;
+                string skillArg = skillPath != null ? $" --system-prompt-file \"{skillPath}\"" : "";
+                // Whitelist is generated from the same constant that names the MCP server in
+                // .mcp.json (McpConfig.ServerName) — they cannot drift apart and silently break.
+                string allowedTools = McpConfig.AllowedTools();
+                // Hard-block the shell/web tools. The whitelist alone does NOT stop claude from
+                // reaching for Bash/PowerShell, and the agent was observed flailing with them
+                // (System.Drawing/PIL just to read an image it already sees via the Read tool).
+                // Everything this product needs is MCP (vpp_*/kb_*) + Read; deny the rest so the
+                // model can't waste turns on shell — and can't run arbitrary commands on a
+                // customer machine.
+                string disallowedTools = McpConfig.DisallowedTools();
+                string mcpArg = $" --mcp-config \"{AppPaths.McpConfigFile}\"";
                 string resumeArg = !string.IsNullOrEmpty(_sessionId) ? $" --resume {_sessionId}" : "";
-                process.StartInfo.Arguments = $"/c claude -p --output-format=stream-json --verbose --permission-mode=acceptEdits --allowedTools \"{allowedTools}\"{skillArg}{resumeArg}";
+                process.StartInfo.Arguments = $"/c claude -p --output-format=stream-json --verbose --permission-mode=acceptEdits --allowedTools \"{allowedTools}\" --disallowedTools \"{disallowedTools}\"{mcpArg}{skillArg}{resumeArg}";
                 process.StartInfo.WorkingDirectory = targetDirectory;
                 process.StartInfo.UseShellExecute = false;
 
-                // Force claude to use the logged-in Pro/Max subscription, NOT API-key billing.
-                // A console ANTHROPIC_API_KEY in the user environment would otherwise be picked
-                // up by the child and bill against pay-as-you-go credits ("Credit balance is too
-                // low"). Scrub it (and the token) for the child only; the rest of the system env
-                // is untouched. Remove() is a no-op if the variable isn't present.
-                process.StartInfo.EnvironmentVariables.Remove("ANTHROPIC_API_KEY");
-                process.StartInfo.EnvironmentVariables.Remove("ANTHROPIC_AUTH_TOKEN");
+                // BYOK: feed the customer's own credentials to the child process. BaseUrl empty =>
+                // Anthropic official endpoint; otherwise any Anthropic-compatible gateway (a native
+                // Kimi/DeepSeek/GLM endpoint, or a claude-code-router bridge for OpenAI-style models).
+                var childEnv = process.StartInfo.EnvironmentVariables;
+                if (!string.IsNullOrWhiteSpace(_settings.ApiKey))
+                {
+                    childEnv["ANTHROPIC_API_KEY"] = _settings.ApiKey;
+                    childEnv.Remove("ANTHROPIC_AUTH_TOKEN"); // avoid a stale token shadowing the key
+                }
+                if (!string.IsNullOrWhiteSpace(_settings.BaseUrl))
+                    childEnv["ANTHROPIC_BASE_URL"] = _settings.BaseUrl;
+                if (!string.IsNullOrWhiteSpace(_settings.Model))
+                    childEnv["ANTHROPIC_MODEL"] = _settings.Model;
 
                 process.StartInfo.RedirectStandardInput = true;
                 process.StartInfo.RedirectStandardOutput = true;
@@ -493,7 +626,11 @@ namespace VppEasyBuilder
                         if (itemType == "text")
                         {
                             string text = item["text"]?.ToString();
-                            if (!string.IsNullOrWhiteSpace(text)) LogToUI($"[AI] {text}");
+                            if (!string.IsNullOrWhiteSpace(text))
+                            {
+                                _lastAiText = text;
+                                LogToUI($"[AI] {text}");
+                            }
                         }
                         else if (itemType == "tool_use")
                         {
@@ -541,8 +678,18 @@ namespace VppEasyBuilder
 
                     bool isError = evt["is_error"]?.Value<bool>() ?? false;
                     string result = evt["result"]?.ToString();
-                    if (isError) LogToUI($"[Claude Error] {result}");
-                    else if (!string.IsNullOrWhiteSpace(result)) LogToUI($"[Final] {result}");
+                    if (isError)
+                    {
+                        LogToUI($"[Claude Error] {result}");
+                    }
+                    else if (!string.IsNullOrWhiteSpace(result)
+                             && result.Trim() != _lastAiText.Trim())
+                    {
+                        // The success result is normally identical to the last streamed [AI]
+                        // message; only print it when it carries something new (e.g. a tool-only
+                        // turn produced no final assistant text), to avoid showing it twice.
+                        LogToUI($"[Final] {result}");
+                    }
                 }
             }
             catch
@@ -579,22 +726,38 @@ namespace VppEasyBuilder
             Application.Current.Dispatcher.Invoke(() =>
             {
                 BtnGenerateRun.IsEnabled = true;
-                BtnGenerateRun.Content = "Send 🚀";
+                BtnGenerateRun.Content = "Send  🚀";
                 TxtStatus.Text = "Ready";
-                TxtStatus.Foreground = new SolidColorBrush(Color.FromRgb(106, 153, 85)); // Green
+                TxtStatus.Foreground = ColorOk;
+                DotStatus.Fill = ColorOk;
             });
         }
 
-        private static readonly Brush ColorUser    = new SolidColorBrush(Color.FromRgb(78, 201, 176));
-        private static readonly Brush ColorAi      = new SolidColorBrush(Color.FromRgb(86, 156, 214));
-        private static readonly Brush ColorTool    = new SolidColorBrush(Color.FromRgb(197, 134, 192));
-        private static readonly Brush ColorOk      = new SolidColorBrush(Color.FromRgb(106, 153, 85));
-        private static readonly Brush ColorError   = new SolidColorBrush(Color.FromRgb(244, 71, 71));
-        private static readonly Brush ColorSystem  = new SolidColorBrush(Color.FromRgb(130, 130, 130));
-        private static readonly Brush ColorFinal   = new SolidColorBrush(Color.FromRgb(220, 220, 170));
-        private static readonly Brush ColorBody    = new SolidColorBrush(Color.FromRgb(220, 220, 220));
-        private static readonly Brush ColorDim     = new SolidColorBrush(Color.FromRgb(110, 110, 110));
+        // Role accent colors (refreshed to match the modern dark palette).
+        private static readonly Brush ColorUser    = Freeze(Color.FromRgb(45, 212, 191));   // teal
+        private static readonly Brush ColorAi      = Freeze(Color.FromRgb(96, 165, 250));    // blue
+        private static readonly Brush ColorTool    = Freeze(Color.FromRgb(192, 132, 252));   // violet
+        private static readonly Brush ColorOk      = Freeze(Color.FromRgb(74, 222, 128));    // green
+        private static readonly Brush ColorError   = Freeze(Color.FromRgb(248, 113, 113));   // red
+        private static readonly Brush ColorSystem  = Freeze(Color.FromRgb(122, 132, 146));   // grey
+        private static readonly Brush ColorFinal   = Freeze(Color.FromRgb(252, 211, 77));    // amber
+        private static readonly Brush ColorBody    = Freeze(Color.FromRgb(214, 220, 230));
+        private static readonly Brush ColorDim     = Freeze(Color.FromRgb(107, 116, 128));
+        private static readonly Brush ColorAccent  = Freeze(Color.FromRgb(79, 140, 255));    // accent blue
+
+        // Translucent fills for chat "bubble" backgrounds (sit on the #0F1117 chat surface).
+        private static readonly Brush FillUser  = Freeze(Color.FromArgb(28, 45, 212, 191));
+        private static readonly Brush FillAi    = Freeze(Color.FromArgb(26, 96, 165, 250));
+        private static readonly Brush FillFinal = Freeze(Color.FromArgb(28, 252, 211, 77));
+
         private static readonly FontFamily MonoFont = new FontFamily("Consolas");
+
+        private static Brush Freeze(Color c)
+        {
+            var b = new SolidColorBrush(c);
+            b.Freeze();
+            return b;
+        }
 
         private void LogToUI(string msg)
         {
@@ -644,24 +807,41 @@ namespace VppEasyBuilder
             return para;
         }
 
+        /// <summary>Turns a log paragraph into a chat "bubble": tinted background with a left accent stripe.</summary>
+        private static void StyleBubble(Paragraph para, Brush fill, Brush stripe)
+        {
+            para.Background = fill;
+            para.BorderBrush = stripe;
+            para.BorderThickness = new Thickness(3, 0, 0, 0);
+            para.Padding = new Thickness(10, 7, 10, 7);
+            para.Margin = new Thickness(0, 5, 0, 5);
+            para.LineHeight = 18;
+        }
+
         private void ApplyTagStyle(Paragraph para, string tag, string body)
         {
             switch (tag)
             {
                 case "User":
-                    para.Inlines.Add(new Run("YOU  ") { Foreground = ColorUser, FontWeight = FontWeights.Bold });
+                    StyleBubble(para, FillUser, ColorUser);
+                    para.Inlines.Add(new Run("YOU") { Foreground = ColorUser, FontWeight = FontWeights.Bold, FontSize = 10 });
+                    para.Inlines.Add(new LineBreak());
                     para.Inlines.Add(new Run(body) { Foreground = Brushes.White });
                     break;
                 case "AI":
-                    para.Inlines.Add(new Run("AI   ") { Foreground = ColorAi, FontWeight = FontWeights.Bold });
+                    StyleBubble(para, FillAi, ColorAi);
+                    para.Inlines.Add(new Run("AI") { Foreground = ColorAi, FontWeight = FontWeights.Bold, FontSize = 10 });
+                    para.Inlines.Add(new LineBreak());
                     para.Inlines.Add(new Run(body) { Foreground = ColorBody });
                     break;
                 case "Tool":
-                    para.Inlines.Add(new Run("→ ") { Foreground = ColorDim, FontFamily = MonoFont });
+                    para.Margin = new Thickness(6, 1, 0, 1);
+                    para.Inlines.Add(new Run("→  ") { Foreground = ColorDim, FontFamily = MonoFont });
                     para.Inlines.Add(new Run(body) { Foreground = ColorTool, FontFamily = MonoFont, FontSize = 11 });
                     break;
                 case "Final":
-                    para.Inlines.Add(new Run("✓ ") { Foreground = ColorFinal, FontWeight = FontWeights.Bold });
+                    StyleBubble(para, FillFinal, ColorFinal);
+                    para.Inlines.Add(new Run("✓  ") { Foreground = ColorFinal, FontWeight = FontWeights.Bold });
                     para.Inlines.Add(new Run(body) { Foreground = ColorFinal });
                     break;
                 case "System":
@@ -774,7 +954,7 @@ namespace VppEasyBuilder
             }
             else
             {
-                TxtRecordCount.Text = "no image records (run the tool first)";
+                TxtRecordCount.Text = "no image records";
                 PopupPreview.IsOpen = false;
             }
 
@@ -830,16 +1010,21 @@ namespace VppEasyBuilder
         private System.Drawing.Bitmap GetDisplayBitmap(CogRecordImage sel, out bool annotated)
         {
             annotated = false;
-            try
+
+            // Direct-property images have no ICogRecord — render them raw, skip the annotator.
+            if (sel.Record != null)
             {
-                if (_renderer == null) _renderer = new RecordImageRenderer();
-                var bmp = _renderer.RenderAnnotated(sel.Record);
-                annotated = true;
-                return bmp;
-            }
-            catch (Exception ex)
-            {
-                LogToUI($"[Warning] Annotated render failed, falling back to raw image: {ex.Message}");
+                try
+                {
+                    if (_renderer == null) _renderer = new RecordImageRenderer();
+                    var bmp = _renderer.RenderAnnotated(sel.Record);
+                    annotated = true;
+                    return bmp;
+                }
+                catch (Exception ex)
+                {
+                    LogToUI($"[Warning] Annotated render failed, falling back to raw image: {ex.Message}");
+                }
             }
 
             return sel.Image?.ToBitmap();
@@ -859,7 +1044,7 @@ namespace VppEasyBuilder
                 // Export inside the workspace (claude's cwd) so the AI can Read it without a
                 // permission prompt — files under %TEMP% are outside cwd and get blocked in
                 // the non-interactive claude -p session.
-                string dir = Path.Combine(WorkspaceDir, ".vpp_exports");
+                string dir = AppPaths.Exports;
                 Directory.CreateDirectory(dir);
                 string safe = Regex.Replace(sel.Path, "[^A-Za-z0-9_.-]", "_");
                 if (string.IsNullOrEmpty(safe)) safe = "record";

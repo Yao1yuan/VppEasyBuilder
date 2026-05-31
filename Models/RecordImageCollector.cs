@@ -24,14 +24,29 @@ namespace VppEasyBuilder
         /// </summary>
         public ICogRecord Record { get; }
 
-        /// <summary>The raw, un-annotated image pixels.</summary>
-        public ICogImage Image => Record?.Content as ICogImage;
+        /// <summary>The raw, un-annotated image pixels (from the record, or a direct property pull).</summary>
+        public ICogImage Image => (Record?.Content as ICogImage) ?? _directImage;
+
+        private readonly ICogImage _directImage;
 
         public CogRecordImage(string path, string annotation, ICogRecord record)
         {
             Path = path ?? "";
             Annotation = annotation ?? "";
             Record = record;
+        }
+
+        /// <summary>
+        /// Image pulled straight off a tool property (e.g. CogInputImageTool.InputImage) rather than
+        /// from a run-record tree. Has no ICogRecord, so it renders as the raw image (no graphics
+        /// overlay) — used as a fallback when last-run-record image recording is disabled on the tool.
+        /// </summary>
+        public CogRecordImage(string path, string annotation, ICogImage image)
+        {
+            Path = path ?? "";
+            Annotation = annotation ?? "";
+            Record = null;
+            _directImage = image;
         }
 
         /// <summary>Text shown in the dropdown.</summary>
@@ -73,7 +88,115 @@ namespace VppEasyBuilder
                 Walk(record, seed, sink);
             }
 
+            // Fallback: when the run-record tree yielded nothing (record image recording is off, as in
+            // QuickBuild jobs that only keep the InputImage on the CogInputImageTool), pull live images
+            // straight off the tools' image properties. Loses graphic overlays but reliably shows pixels.
+            if (sink.Count == 0)
+            {
+                foreach (var entry in roots)
+                    ScanToolImages(entry.Key, entry.Value, sink, 0);
+            }
+
             return sink;
+        }
+
+        /// <summary>
+        /// Recursively pulls every <see cref="ICogImage"/>-typed property (InputImage, OutputImage, …)
+        /// off a tool and its children (ToolGroup/ToolBlock <c>Tools</c>). Reflection-based so it works
+        /// for any container type without a hard assembly dependency. Depth-guarded; de-dups by image.
+        /// </summary>
+        private static void ScanToolImages(string path, object tool, List<CogRecordImage> sink, int depth)
+        {
+            if (tool == null || depth > 8) return;
+
+            foreach (PropertyInfo p in tool.GetType().GetProperties())
+            {
+                if (!p.CanRead || p.GetIndexParameters().Length > 0) continue;
+                if (!typeof(ICogImage).IsAssignableFrom(p.PropertyType)) continue;
+
+                ICogImage img = null;
+                try { img = p.GetValue(tool) as ICogImage; } catch { /* some props throw if not run */ }
+                if (img == null) continue;
+                if (sink.Exists(r => ReferenceEquals(r.Image, img))) continue;
+
+                sink.Add(new CogRecordImage($"{path}.{p.Name}", "", img));
+            }
+
+            foreach (KeyValuePair<string, object> child in ChildTools(tool))
+                ScanToolImages(child.Key, child.Value, sink, depth + 1);
+        }
+
+        /// <summary>
+        /// Yields child tools of a ToolGroup/ToolBlock. Tries a "Tools" collection first, then any
+        /// CogToolCollection-typed property; enumerates it via IEnumerable, or — for Cognex
+        /// collections that only expose Count + an indexer — by integer index.
+        /// </summary>
+        private static IEnumerable<KeyValuePair<string, object>> ChildTools(object tool)
+        {
+            object collection = ReadProp(tool, "Tools");
+            if (collection == null)
+            {
+                // Fall back to the first property whose type name looks like a tool collection.
+                foreach (PropertyInfo p in tool.GetType().GetProperties())
+                {
+                    if (p.GetIndexParameters().Length > 0) continue;
+                    if (p.PropertyType.Name.IndexOf("ToolCollection", StringComparison.OrdinalIgnoreCase) < 0) continue;
+                    collection = ReadProp(tool, p.Name);
+                    if (collection != null) break;
+                }
+            }
+            if (collection == null) yield break;
+
+            foreach (object item in Enumerate(collection))
+            {
+                if (item is ICogTool || (item != null && item.GetType().GetProperty("RunStatus") != null))
+                    yield return new KeyValuePair<string, object>(ChildName(item), item);
+            }
+        }
+
+        private static object ReadProp(object obj, string name)
+        {
+            PropertyInfo p = obj.GetType().GetProperty(name);
+            if (p == null || p.GetIndexParameters().Length > 0) return null;
+            try { return p.GetValue(obj); } catch { return null; }
+        }
+
+        /// <summary>Enumerates a collection via IEnumerable, or via Count + an int indexer.</summary>
+        private static IEnumerable<object> Enumerate(object collection)
+        {
+            if (collection is IEnumerable en)
+            {
+                foreach (object item in en) yield return item;
+                yield break;
+            }
+
+            PropertyInfo countProp = collection.GetType().GetProperty("Count", typeof(int));
+            PropertyInfo indexer = collection.GetType().GetProperty("Item", new[] { typeof(int) });
+            if (countProp == null || indexer == null) yield break;
+
+            int count;
+            try { count = (int)countProp.GetValue(collection); } catch { yield break; }
+            for (int i = 0; i < count; i++)
+            {
+                object item = null;
+                try { item = indexer.GetValue(collection, new object[] { i }); } catch { }
+                if (item != null) yield return item;
+            }
+        }
+
+        private static string ChildName(object tool)
+        {
+            try
+            {
+                PropertyInfo prop = tool.GetType().GetProperty("Name", typeof(string));
+                if (prop != null && prop.CanRead)
+                {
+                    string value = prop.GetValue(tool) as string;
+                    if (!string.IsNullOrEmpty(value)) return value;
+                }
+            }
+            catch { }
+            return tool.GetType().Name;
         }
 
         /// <summary>Yields each top-level tool together with a human label (job/tool name).</summary>

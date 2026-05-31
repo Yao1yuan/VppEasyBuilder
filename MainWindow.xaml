@@ -8,66 +8,228 @@
         mc:Ignorable="d"
         Title="VisionPro Copilot"
         Height="800" Width="1440"
-        Background="#1E1E1E" Foreground="#E0E0E0"
-        WindowStartupLocation="CenterScreen">
+        Background="#0F1117" Foreground="#E6E9EF"
+        FontFamily="Segoe UI"
+        WindowStartupLocation="CenterScreen"
+        TextOptions.TextFormattingMode="Display"
+        UseLayoutRounding="True">
 
     <Window.Resources>
-        <!-- Generic Button Style -->
+        <!-- ============================ Palette ============================ -->
+        <SolidColorBrush x:Key="AppBg"           Color="#0F1117"/>
+        <SolidColorBrush x:Key="Surface"         Color="#161A23"/>
+        <SolidColorBrush x:Key="SurfaceElevated" Color="#1C212C"/>
+        <SolidColorBrush x:Key="SurfaceHover"    Color="#232B3A"/>
+        <SolidColorBrush x:Key="BorderSubtle"    Color="#2A3140"/>
+        <SolidColorBrush x:Key="BorderStrong"    Color="#3A4458"/>
+        <SolidColorBrush x:Key="TextPrimary"     Color="#E6E9EF"/>
+        <SolidColorBrush x:Key="TextSecondary"   Color="#9AA4B2"/>
+        <SolidColorBrush x:Key="TextDim"         Color="#6B7480"/>
+        <SolidColorBrush x:Key="AccentBlue"      Color="#4F8CFF"/>
+        <SolidColorBrush x:Key="Success"         Color="#4ADE80"/>
+        <SolidColorBrush x:Key="Danger"          Color="#F87171"/>
+
+        <LinearGradientBrush x:Key="AccentGrad" StartPoint="0,0" EndPoint="1,1">
+            <GradientStop Color="#4F8CFF" Offset="0"/>
+            <GradientStop Color="#6366F1" Offset="1"/>
+        </LinearGradientBrush>
+        <LinearGradientBrush x:Key="AccentGradHover" StartPoint="0,0" EndPoint="1,1">
+            <GradientStop Color="#6AA0FF" Offset="0"/>
+            <GradientStop Color="#7C7FF5" Offset="1"/>
+        </LinearGradientBrush>
+
+        <!-- ============================ Buttons ============================ -->
         <Style TargetType="Button">
-            <Setter Property="Background" Value="#3E3E42"/>
-            <Setter Property="Foreground" Value="#E0E0E0"/>
-            <Setter Property="BorderBrush" Value="#555555"/>
+            <Setter Property="Background" Value="{StaticResource SurfaceElevated}"/>
+            <Setter Property="Foreground" Value="{StaticResource TextPrimary}"/>
+            <Setter Property="BorderBrush" Value="{StaticResource BorderSubtle}"/>
             <Setter Property="BorderThickness" Value="1"/>
-            <Setter Property="Padding" Value="10,5"/>
+            <Setter Property="Padding" Value="12,6"/>
             <Setter Property="Margin" Value="0,3"/>
+            <Setter Property="FontSize" Value="12"/>
             <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="SnapsToDevicePixels" Value="True"/>
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
-                        <Border Background="{TemplateBinding Background}"
+                        <Border x:Name="bd" Background="{TemplateBinding Background}"
                                 BorderBrush="{TemplateBinding BorderBrush}"
                                 BorderThickness="{TemplateBinding BorderThickness}"
-                                CornerRadius="3">
+                                CornerRadius="6">
                             <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" Margin="{TemplateBinding Padding}"/>
                         </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="bd" Property="Background" Value="{StaticResource SurfaceHover}"/>
+                                <Setter TargetName="bd" Property="BorderBrush" Value="{StaticResource BorderStrong}"/>
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="bd" Property="Background" Value="{StaticResource Surface}"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="bd" Property="Opacity" Value="0.45"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="PrimaryButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+            <Setter Property="Background" Value="{StaticResource AccentGrad}"/>
+            <Setter Property="Foreground" Value="White"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="bd" Background="{TemplateBinding Background}" CornerRadius="6">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" Margin="{TemplateBinding Padding}"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="bd" Property="Background" Value="{StaticResource AccentGradHover}"/>
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="bd" Property="Opacity" Value="0.85"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="bd" Property="Opacity" Value="0.4"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- ============================ TextBox ============================ -->
+        <Style TargetType="TextBox">
+            <Setter Property="Background" Value="{StaticResource SurfaceElevated}"/>
+            <Setter Property="Foreground" Value="{StaticResource TextPrimary}"/>
+            <Setter Property="BorderBrush" Value="{StaticResource BorderSubtle}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Padding" Value="8"/>
+            <Setter Property="CaretBrush" Value="{StaticResource AccentBlue}"/>
+            <Setter Property="SelectionBrush" Value="{StaticResource AccentBlue}"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="TextBox">
+                        <Border x:Name="bd" Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="6">
+                            <ScrollViewer x:Name="PART_ContentHost" Margin="{TemplateBinding Padding}"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="bd" Property="BorderBrush" Value="{StaticResource AccentBlue}"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- ============================ Slim ScrollBar ============================ -->
+        <Style TargetType="ScrollBar">
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="Width" Value="10"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ScrollBar">
+                        <Grid Background="Transparent">
+                            <Track x:Name="PART_Track" IsDirectionReversed="True">
+                                <Track.Thumb>
+                                    <Thumb>
+                                        <Thumb.Template>
+                                            <ControlTemplate TargetType="Thumb">
+                                                <Border CornerRadius="5" Background="{StaticResource BorderStrong}" Margin="2,0"/>
+                                            </ControlTemplate>
+                                        </Thumb.Template>
+                                    </Thumb>
+                                </Track.Thumb>
+                                <Track.IncreaseRepeatButton>
+                                    <RepeatButton Command="ScrollBar.PageDownCommand" Opacity="0" Focusable="False" Background="Transparent" BorderThickness="0"/>
+                                </Track.IncreaseRepeatButton>
+                                <Track.DecreaseRepeatButton>
+                                    <RepeatButton Command="ScrollBar.PageUpCommand" Opacity="0" Focusable="False" Background="Transparent" BorderThickness="0"/>
+                                </Track.DecreaseRepeatButton>
+                            </Track>
+                        </Grid>
                     </ControlTemplate>
                 </Setter.Value>
             </Setter>
             <Style.Triggers>
-                <Trigger Property="IsMouseOver" Value="True">
-                    <Setter Property="Background" Value="#505050"/>
-                </Trigger>
-                <Trigger Property="IsPressed" Value="True">
-                    <Setter Property="Background" Value="#2D2D30"/>
-                </Trigger>
-                <Trigger Property="IsEnabled" Value="False">
-                    <Setter Property="Background" Value="#2A2A2A"/>
-                    <Setter Property="Foreground" Value="#666666"/>
+                <Trigger Property="Orientation" Value="Horizontal">
+                    <Setter Property="Width" Value="Auto"/>
+                    <Setter Property="Height" Value="10"/>
                 </Trigger>
             </Style.Triggers>
         </Style>
 
-        <Style x:Key="PrimaryButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
-            <Setter Property="Background" Value="#007ACC"/>
-            <Setter Property="BorderBrush" Value="#005A9E"/>
-            <Setter Property="FontWeight" Value="Bold"/>
-            <Style.Triggers>
-                <Trigger Property="IsMouseOver" Value="True">
-                    <Setter Property="Background" Value="#0098FF"/>
-                </Trigger>
-                <Trigger Property="IsPressed" Value="True">
-                    <Setter Property="Background" Value="#005A9E"/>
-                </Trigger>
-            </Style.Triggers>
+        <!-- ============================ ComboBox ============================ -->
+        <Style TargetType="ComboBoxItem">
+            <Setter Property="Foreground" Value="{StaticResource TextPrimary}"/>
+            <Setter Property="Padding" Value="10,7"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ComboBoxItem">
+                        <Border x:Name="b" Background="Transparent" Padding="{TemplateBinding Padding}" CornerRadius="4" Margin="3,1">
+                            <ContentPresenter/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsHighlighted" Value="True">
+                                <Setter TargetName="b" Property="Background" Value="{StaticResource SurfaceHover}"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
         </Style>
 
-        <Style TargetType="TextBox">
-            <Setter Property="Background" Value="#2D2D30"/>
-            <Setter Property="Foreground" Value="#E0E0E0"/>
-            <Setter Property="BorderBrush" Value="#555555"/>
-            <Setter Property="BorderThickness" Value="1"/>
-            <Setter Property="Padding" Value="5"/>
-            <Setter Property="CaretBrush" Value="#E0E0E0"/>
+        <Style TargetType="ComboBox">
+            <Setter Property="Foreground" Value="{StaticResource TextPrimary}"/>
+            <Setter Property="Background" Value="{StaticResource SurfaceElevated}"/>
+            <Setter Property="BorderBrush" Value="{StaticResource BorderSubtle}"/>
+            <Setter Property="SnapsToDevicePixels" Value="True"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ComboBox">
+                        <Grid>
+                            <ToggleButton Focusable="False" ClickMode="Press"
+                                          IsChecked="{Binding IsDropDownOpen, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}">
+                                <ToggleButton.Template>
+                                    <ControlTemplate TargetType="ToggleButton">
+                                        <Border x:Name="bd" Background="{StaticResource SurfaceElevated}"
+                                                BorderBrush="{StaticResource BorderSubtle}" BorderThickness="1" CornerRadius="6">
+                                            <Path x:Name="arrow" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,12,0"
+                                                  Data="M0,0 L9,0 L4.5,5 Z" Fill="{StaticResource TextSecondary}"/>
+                                        </Border>
+                                        <ControlTemplate.Triggers>
+                                            <Trigger Property="IsMouseOver" Value="True">
+                                                <Setter TargetName="bd" Property="BorderBrush" Value="{StaticResource BorderStrong}"/>
+                                            </Trigger>
+                                        </ControlTemplate.Triggers>
+                                    </ControlTemplate>
+                                </ToggleButton.Template>
+                            </ToggleButton>
+                            <ContentPresenter Content="{TemplateBinding SelectionBoxItem}"
+                                              ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}"
+                                              Margin="11,0,28,0" VerticalAlignment="Center" IsHitTestVisible="False"/>
+                            <Popup IsOpen="{TemplateBinding IsDropDownOpen}" AllowsTransparency="True"
+                                   Placement="Bottom" Focusable="False" PopupAnimation="Fade">
+                                <Border Background="{StaticResource Surface}" BorderBrush="{StaticResource BorderStrong}"
+                                        BorderThickness="1" CornerRadius="6" Margin="0,4,0,0" Padding="2"
+                                        MinWidth="{Binding ActualWidth, RelativeSource={RelativeSource TemplatedParent}}" MaxHeight="320">
+                                    <ScrollViewer>
+                                        <StackPanel IsItemsHost="True" KeyboardNavigation.DirectionalNavigation="Contained"/>
+                                    </ScrollViewer>
+                                </Border>
+                            </Popup>
+                        </Grid>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
         </Style>
     </Window.Resources>
 
@@ -76,11 +238,11 @@
             <!-- Left: Workspace (VisionPro Host) -->
             <ColumnDefinition Width="*"/>
             <!-- Right: Copilot Panel -->
-            <ColumnDefinition Width="380"/>
+            <ColumnDefinition Width="400"/>
         </Grid.ColumnDefinitions>
 
         <!-- ============= LEFT: VisionPro Workspace ============= -->
-        <Grid Grid.Column="0">
+        <Grid Grid.Column="0" Background="{StaticResource AppBg}">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto"/>
                 <RowDefinition Height="Auto"/>
@@ -88,33 +250,36 @@
             </Grid.RowDefinitions>
 
             <!-- Toolbar -->
-            <Border Grid.Row="0" Background="#252526" Padding="15,8" BorderBrush="#3E3E42" BorderThickness="0,0,0,1">
+            <Border Grid.Row="0" Background="{StaticResource Surface}" Padding="16,10" BorderBrush="{StaticResource BorderSubtle}" BorderThickness="0,0,0,1">
                 <StackPanel Orientation="Horizontal">
-                    <Button Content="📂 Open VPP..." x:Name="BtnOpenVpp" Width="130" Height="30" Margin="0,0,16,0"/>
-                    <TextBlock x:Name="TxtCurrentVpp" Text="No VPP loaded" FontSize="12" Foreground="#AAAAAA"
-                               VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="600"/>
+                    <Button Content="📂  Open VPP…" x:Name="BtnOpenVpp" Height="32" Margin="0,0,8,0"/>
+                    <Button Content="⚙  Settings" x:Name="BtnSettings" Height="32" Margin="0,0,16,0"/>
+                    <Border Background="{StaticResource SurfaceElevated}" CornerRadius="6" Padding="10,4" VerticalAlignment="Center">
+                        <TextBlock x:Name="TxtCurrentVpp" Text="No VPP loaded" FontSize="12" Foreground="{StaticResource TextSecondary}"
+                                   VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="540"/>
+                    </Border>
                 </StackPanel>
             </Border>
 
             <!-- Record Browser: image nodes from the ICogRecord run-record tree -->
-            <Border Grid.Row="1" Background="#2D2D30" Padding="15,6" BorderBrush="#3E3E42" BorderThickness="0,0,0,1">
+            <Border Grid.Row="1" Background="{StaticResource Surface}" Padding="16,8" BorderBrush="{StaticResource BorderSubtle}" BorderThickness="0,0,0,1">
                 <StackPanel Orientation="Horizontal">
-                    <TextBlock Text="🗂 Records:" VerticalAlignment="Center" Foreground="#AAAAAA" Margin="0,0,8,0"/>
-                    <ComboBox x:Name="CmbRecords" Width="430" Height="26" VerticalAlignment="Center"/>
-                    <Button x:Name="BtnRefreshRecords" Content="🔄 Refresh" Width="90" Height="26" Margin="8,0,0,0"/>
-                    <Button x:Name="BtnPreview" Content="🖼 Preview" Width="90" Height="26" Margin="6,0,0,0"/>
-                    <Button x:Name="BtnSendImage" Content="📤 Send to AI" Width="110" Height="26" Margin="6,0,0,0"
+                    <TextBlock Text="🗂  Records" VerticalAlignment="Center" Foreground="{StaticResource TextSecondary}" Margin="0,0,10,0" FontSize="12"/>
+                    <ComboBox x:Name="CmbRecords" Width="430" Height="30" VerticalAlignment="Center"/>
+                    <Button x:Name="BtnRefreshRecords" Content="🔄  Refresh" Height="30" Margin="8,0,0,0"/>
+                    <Button x:Name="BtnPreview" Content="🖼  Preview" Height="30" Margin="6,0,0,0"/>
+                    <Button x:Name="BtnSendImage" Content="📤  Send to AI" Height="30" Margin="6,0,0,0"
                             Style="{StaticResource PrimaryButton}"/>
                     <TextBlock x:Name="TxtRecordCount" Text="" VerticalAlignment="Center"
-                               Foreground="#888888" Margin="12,0,0,0" FontSize="11"/>
+                               Foreground="{StaticResource TextDim}" Margin="14,0,0,0" FontSize="11"/>
 
                     <!-- Thumbnail preview (toggled by BtnPreview; takes no layout space) -->
                     <Popup x:Name="PopupPreview" PlacementTarget="{Binding ElementName=CmbRecords}"
-                           Placement="Bottom" AllowsTransparency="True" StaysOpen="False" HorizontalOffset="0" VerticalOffset="4">
-                        <Border Background="#1E1E1E" BorderBrush="#007ACC" BorderThickness="1" Padding="6" CornerRadius="3">
+                           Placement="Bottom" AllowsTransparency="True" StaysOpen="False" HorizontalOffset="0" VerticalOffset="6">
+                        <Border Background="{StaticResource Surface}" BorderBrush="{StaticResource AccentBlue}" BorderThickness="1" Padding="8" CornerRadius="8">
                             <StackPanel>
-                                <TextBlock x:Name="TxtPreviewPath" Foreground="#AAAAAA" FontSize="11"
-                                           Margin="0,0,0,4" MaxWidth="480" TextTrimming="CharacterEllipsis"/>
+                                <TextBlock x:Name="TxtPreviewPath" Foreground="{StaticResource TextSecondary}" FontSize="11"
+                                           Margin="0,0,0,6" MaxWidth="480" TextTrimming="CharacterEllipsis"/>
                                 <Image x:Name="ImgPreview" MaxWidth="480" MaxHeight="480" Stretch="Uniform"/>
                             </StackPanel>
                         </Border>
@@ -123,82 +288,82 @@
             </Border>
 
             <!-- VisionPro Host -->
-            <Border Grid.Row="2" Background="#000000" Margin="0">
+            <Border Grid.Row="2" Background="#0A0C10" Margin="0">
                 <wf:WindowsFormsHost x:Name="HostDisplay" />
             </Border>
         </Grid>
 
         <!-- ============= RIGHT: Copilot Panel ============= -->
-        <Border Grid.Column="1" Background="#252526" BorderBrush="#3E3E42" BorderThickness="1,0,0,0">
-            <Grid Margin="12">
+        <Border Grid.Column="1" Background="{StaticResource Surface}" BorderBrush="{StaticResource BorderSubtle}" BorderThickness="1,0,0,0">
+            <Grid Margin="16">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto"/> <!-- Header -->
-                    <RowDefinition Height="Auto"/> <!-- Quick Actions -->
                     <RowDefinition Height="*"/>    <!-- Chat Log -->
                     <RowDefinition Height="Auto"/> <!-- Input Area -->
                 </Grid.RowDefinitions>
 
                 <!-- Header -->
-                <StackPanel Grid.Row="0" Margin="0,0,0,10">
-                    <TextBlock Text="VisionPro Copilot" FontSize="18" FontWeight="Bold" Foreground="#007ACC"/>
-                    <StackPanel Orientation="Horizontal" Margin="0,5,0,0">
-                        <TextBlock Text="Status: " FontSize="12" Foreground="#888888"/>
-                        <TextBlock x:Name="TxtStatus" Text="Ready" FontSize="12" FontWeight="Bold" Foreground="#6A9955"/>
-                        <TextBlock Text=" | Time: " FontSize="12" Foreground="#888888" Margin="5,0,0,0"/>
-                        <TextBlock x:Name="TxtTimeMetrics" Text="0s" FontSize="12" Foreground="#AAAAAA"/>
+                <Grid Grid.Row="0" Margin="0,0,0,14">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+                    <Border Grid.Column="0" Width="40" Height="40" CornerRadius="10" Background="{StaticResource AccentGrad}" Margin="0,0,12,0">
+                        <TextBlock Text="VP" Foreground="White" FontWeight="Bold" FontSize="15"
+                                   HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                    </Border>
+                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                        <TextBlock Text="VisionPro Copilot" FontSize="17" FontWeight="Bold" Foreground="{StaticResource TextPrimary}"/>
+                        <StackPanel Orientation="Horizontal" Margin="0,3,0,0">
+                            <Ellipse x:Name="DotStatus" Width="8" Height="8" Fill="{StaticResource Success}" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                            <TextBlock x:Name="TxtStatus" Text="Ready" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource Success}"/>
+                            <TextBlock Text="·" FontSize="12" Foreground="{StaticResource TextDim}" Margin="6,0,6,0"/>
+                            <TextBlock x:Name="TxtTimeMetrics" Text="0s" FontSize="12" Foreground="{StaticResource TextSecondary}"/>
+                        </StackPanel>
                     </StackPanel>
-                </StackPanel>
-
-                <!-- Quick Actions -->
-                <Border Grid.Row="1" Background="#1E1E1E" BorderBrush="#3E3E42" BorderThickness="1" CornerRadius="4" Padding="8" Margin="0,0,0,10">
-                    <StackPanel>
-                        <TextBlock Text="Quick Actions" FontSize="11" Foreground="#AAAAAA" Margin="0,0,0,5"/>
-                        <WrapPanel>
-                            <Button Content="📝 Explain Current Tool" x:Name="BtnActionExplain" FontSize="11" Padding="8,4" Margin="0,0,5,5"/>
-                            <Button Content="🔧 Check Bindings" x:Name="BtnActionBindings" FontSize="11" Padding="8,4" Margin="0,0,5,5"/>
-                            <Button Content="🔄 Reload Context" x:Name="BtnActionReload" FontSize="11" Padding="8,4" Margin="0,0,0,5"/>
-                        </WrapPanel>
-                    </StackPanel>
-                </Border>
+                </Grid>
 
                 <!-- Chat Log -->
-                <RichTextBox Grid.Row="2" x:Name="RtbAiLog" IsReadOnly="True"
-                             VerticalScrollBarVisibility="Auto"
-                             Background="#1E1E1E" Foreground="#E0E0E0"
-                             BorderBrush="#3E3E42" BorderThickness="1"
-                             Padding="8,6" Margin="0,0,0,10"
-                             FontFamily="Segoe UI" FontSize="13">
-                    <RichTextBox.Resources>
-                        <Style TargetType="{x:Type Paragraph}">
-                            <Setter Property="Margin" Value="0,4,0,4"/>
-                        </Style>
-                    </RichTextBox.Resources>
-                    <FlowDocument PagePadding="0">
-                        <Paragraph Foreground="#888888" FontStyle="Italic" FontSize="12">
-                            <Run>Welcome to VisionPro Copilot. Load a VPP to begin.</Run>
-                        </Paragraph>
-                    </FlowDocument>
-                </RichTextBox>
+                <Border Grid.Row="1" Background="{StaticResource AppBg}" BorderBrush="{StaticResource BorderSubtle}" BorderThickness="1" CornerRadius="10" Margin="0,0,0,12">
+                    <RichTextBox x:Name="RtbAiLog" IsReadOnly="True"
+                                 VerticalScrollBarVisibility="Auto"
+                                 Background="Transparent" Foreground="{StaticResource TextPrimary}"
+                                 BorderThickness="0"
+                                 Padding="10,8"
+                                 FontFamily="Segoe UI" FontSize="13">
+                        <RichTextBox.Resources>
+                            <Style TargetType="{x:Type Paragraph}">
+                                <Setter Property="Margin" Value="0,4,0,4"/>
+                            </Style>
+                        </RichTextBox.Resources>
+                        <FlowDocument PagePadding="0">
+                            <Paragraph Foreground="#6B7480" FontStyle="Italic" FontSize="12">
+                                <Run>Welcome to VisionPro Copilot. Load a VPP to begin.</Run>
+                            </Paragraph>
+                        </FlowDocument>
+                    </RichTextBox>
+                </Border>
 
                 <!-- Input Area -->
-                <Grid Grid.Row="3">
+                <Grid Grid.Row="2">
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto"/>
                         <RowDefinition Height="Auto"/>
                     </Grid.RowDefinitions>
 
-                    <TextBox x:Name="TxtAiRequirement" Grid.Row="0" Height="80" TextWrapping="Wrap" AcceptsReturn="True"
-                             Text="" Padding="8" FontFamily="Segoe UI" FontSize="13"
+                    <TextBox x:Name="TxtAiRequirement" Grid.Row="0" Height="84" TextWrapping="Wrap" AcceptsReturn="True"
+                             VerticalScrollBarVisibility="Auto"
+                             Text="" Padding="10" FontFamily="Segoe UI" FontSize="13"
                              ToolTip="Type your instruction and press Enter to send (Shift+Enter for new line)"/>
 
-                    <Grid Grid.Row="1" Margin="0,8,0,0">
+                    <Grid Grid.Row="1" Margin="0,10,0,0">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="Auto"/>
                             <ColumnDefinition Width="*"/>
                             <ColumnDefinition Width="Auto"/>
                         </Grid.ColumnDefinitions>
-                        <Button x:Name="BtnResetSession" Grid.Column="0" Content="🧹 Reset" Width="70" Height="30"/>
-                        <Button x:Name="BtnGenerateRun" Grid.Column="2" Content="Send 🚀" Width="90" Height="30" Style="{StaticResource PrimaryButton}"/>
+                        <Button x:Name="BtnResetSession" Grid.Column="0" Content="🧹  Reset" Height="34" Padding="14,0"/>
+                        <Button x:Name="BtnGenerateRun" Grid.Column="2" Content="Send  🚀" Height="34" Padding="20,0" Style="{StaticResource PrimaryButton}"/>
                     </Grid>
                 </Grid>
             </Grid>

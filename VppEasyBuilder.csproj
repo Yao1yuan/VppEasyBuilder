@@ -51,6 +51,13 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- DPAPI (System.Security.Cryptography.ProtectedData) for encrypting the BYOK API key at rest -->
+    <Reference Include="System.Security" />
+    <!-- HttpClient for the "Test Connection" probe against the Anthropic-compatible endpoint -->
+    <Reference Include="System.Net.Http" />
+  </ItemGroup>
+
+  <ItemGroup>
     <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.8" />
     <PackageReference Include="Newtonsoft.Json" Version="13.0.4" />
   </ItemGroup>
