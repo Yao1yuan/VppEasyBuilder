@@ -236,6 +236,7 @@ namespace VppEasyBuilder
                 }
 
                 _vppRoot = loaded;
+                _records = new List<CogRecordImage>();
 
                 Application.Current.Dispatcher.Invoke(() =>
                 {
