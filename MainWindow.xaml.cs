@@ -49,9 +49,6 @@ namespace VppEasyBuilder
 
             AppPaths.EnsureDirectories();
             EnsureMcpConfig();
-            EnsureCognexEditorsLoaded();
-            LoadVppFile();
-            SetupFileWatcher();
 
             BtnGenerateRun.Click += BtnGenerateRun_Click;
             BtnResetSession.Click += BtnResetSession_Click;
@@ -74,6 +71,42 @@ namespace VppEasyBuilder
 
             // Let App's global exception handlers surface errors in this chat log.
             App.UiLog = msg => LogToUI(msg);
+
+            // Heavy startup work (load the full Cognex assembly set, then deserialize the .vpp) is
+            // deferred until after the window is shown, so it paints immediately instead of freezing
+            // on a blank frame while ~dozens of assemblies load. See OnWindowLoaded.
+            Loaded += OnWindowLoaded;
+        }
+
+        private bool _startupInitDone;
+
+        /// <summary>
+        /// Runs the expensive startup sequence after the window is visible. The Cognex assembly
+        /// preload (the slow part) runs on a background thread; the .vpp load + file watcher then
+        /// run back on the UI thread. Ordering is mandatory: assemblies MUST be loaded before
+        /// LoadVppFile, or CogSerializer silently drops tools whose assemblies aren't present yet.
+        /// </summary>
+        private async void OnWindowLoaded(object sender, RoutedEventArgs e)
+        {
+            if (_startupInitDone) return;   // Loaded can fire again (e.g. window re-shown); init once.
+            _startupInitDone = true;
+
+            BtnGenerateRun.IsEnabled = false;
+            TxtRecordCount.Text = "loading VisionPro…";
+            try
+            {
+                await Task.Run(() => EnsureCognexEditorsLoaded());
+                LoadVppFile();
+                SetupFileWatcher();
+            }
+            catch (Exception ex)
+            {
+                LogToUI($"[Error] Startup initialization failed: {ex.Message}");
+            }
+            finally
+            {
+                BtnGenerateRun.IsEnabled = true;
+            }
         }
 
         // ---- Native title bar theming (the non-client area WPF doesn't style) ----
