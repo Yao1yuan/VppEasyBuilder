@@ -62,4 +62,28 @@
     <PackageReference Include="Newtonsoft.Json" Version="13.0.4" />
   </ItemGroup>
 
+  <!-- Bundle the agent system-prompt skill next to the app. AppPaths.SkillFile looks for it at
+       <InstallDir>\assets\skills\visionpro-expert\skill.md; without it the Copilot runs "naked"
+       (no VisionPro system prompt). This is the single source of truth for the shipped skill. -->
+  <ItemGroup>
+    <Content Include="assets\skills\visionpro-expert\skill.md">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+  </ItemGroup>
+
+  <!-- Refresh the bundled MCP driver from the VppDriver build output on every build so the shipped
+       driver can never drift behind the source (this previously caused inject_script to fail with a
+       stale binary). Only the code files are overwritten; the runtime deps already in driver\
+       (e_sqlite3, license.key, etc.) are left untouched. Requires VppDriver to be built first for
+       the matching $(Configuration)/$(Platform); skipped silently if it has not been. -->
+  <Target Name="CopyVppDriver" AfterTargets="Build"
+          Condition="Exists('$(MSBuildProjectDirectory)\..\VppDriver\bin\$(Platform)\$(Configuration)\VppDriver.exe')">
+    <ItemGroup>
+      <_VppDriverBin Include="$(MSBuildProjectDirectory)\..\VppDriver\bin\$(Platform)\$(Configuration)\VppDriver.exe" />
+      <_VppDriverBin Include="$(MSBuildProjectDirectory)\..\VppDriver\bin\$(Platform)\$(Configuration)\VppDriver.exe.config" />
+      <_VppDriverBin Include="$(MSBuildProjectDirectory)\..\VppDriver\bin\$(Platform)\$(Configuration)\VppDriver.pdb" />
+    </ItemGroup>
+    <Copy SourceFiles="@(_VppDriverBin)" DestinationFolder="$(OutDir)driver" SkipUnchangedFiles="true" />
+  </Target>
+
 </Project>

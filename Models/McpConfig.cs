@@ -19,7 +19,7 @@ namespace VppEasyBuilder
         private static readonly string[] ToolNames =
         {
             "vpp_load_file", "vpp_list_tools", "vpp_get_property", "vpp_set_property",
-            "vpp_extract_script", "vpp_inject_script", "vpp_add_tool", "vpp_add_terminal",
+            "vpp_extract_script", "vpp_inject_script", "vpp_create_script", "vpp_add_tool", "vpp_add_terminal",
             "vpp_add_binding", "vpp_add_item", "vpp_run_tool", "vpp_remove_tool",
             "vpp_remove_binding", "vpp_invoke_method", "kb_search", "kb_open",
         };
