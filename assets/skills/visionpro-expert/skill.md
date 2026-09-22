@@ -26,6 +26,11 @@ When the user gives you an exported PNG path (a VisionPro run-record image):
 2. Analyze it visually and reason about what tool/params would detect the feature in question.
 3. Do **NOT** try to get its width/height/format or run any image processing on it — you already see it, and the dimensions are irrelevant to the VisionPro design.
 
+**IMAGE-ONLY FAST PATH (CRITICAL — do this when the user just asks you to analyze/look at an image):**
+- If the user's request is to **analyze, look at, or describe an image** (e.g. "分析这张图", "看看这张图", "这张图怎么处理"), then the ONLY action you take is `Read(<the png>)` followed by your visual analysis in text.
+- Do **NOT** call `vpp_load_file`, `vpp_list_tools`, `vpp_get_property`, or otherwise inspect the `.vpp` structure/architecture. The user did not ask you to inspect the pipeline — inspecting it is wasted work and (because each turn is a fresh driver) it repeats every turn.
+- Only after you have analyzed the image, you may *propose* a tool plan in text. Touch the `.vpp` (load/list/add/wire) **only when the user explicitly asks you to build, modify, or run the pipeline** — not to answer an image-analysis question.
+
 ### 1.1 Zero Hallucination Policy — VPP Object Model
 - VisionPro tools have deep nested properties.
 - **NEVER guess any property path.**
@@ -88,10 +93,13 @@ This agent runs through **your provided driver**. The following constraints appl
 
 ### 1.8 Mandatory Post-Modification Verification
 After you inject a script or finish a whole part of process task, you MUST:
-1. Reload the `.vpp` file if required to clear bad state (e.g., using `vpp_load_file`).
+1. **ALWAYS reload the `.vpp` with `vpp_load_file` immediately after `vpp_inject_script`, BEFORE running.** This is NOT optional for `GroupRun` scripts. `vpp_inject_script` writes + compiles + saves the source, but it does **not** re-bind the compiled `GroupRun` delegate to the live ToolGroup/ToolBlock instance — that hook is established only when the object is deserialized from the `.vpp`. If you run without reloading, the tools execute but `GroupRun` is **silently skipped** (`ScriptData` stays empty, `Message` is null) — do NOT misdiagnose this as "the script didn't compile" or "the run path is wrong". The fix is always: inject → `vpp_load_file` → `vpp_run_tool`.
 2. Run the modified tool or the root job using `vpp_run_tool`.
 3. Inspect the `RunStatus` and relevant output properties using `vpp_get_property` to ensure no runtime errors occurred.
 4. Report the exact runtime result and outputs back to the user to prove your changes work.
+
+> **Canonical script verification sequence (memorize this, don't rediscover it):**
+> `vpp_create_script` → edit body → `vpp_inject_script` (check compile status) → **`vpp_load_file`** → `vpp_run_tool` → `vpp_get_property(... RunStatus / ScriptData / Message)`.
 
 ---
 
@@ -245,7 +253,7 @@ Clarify the user’s intent and decide the next SOP.
 2. Edit **only** inside `GroupRun` (and add `using` directives / private fields as needed). Keep `Initialize` (it sets `mToolBlock`) and the class/base unchanged.
 3. `vpp_inject_script(tool_name, editedFullSource)`.
 4. Validate: read the returned message — success, or the exact `error CS...`. If it failed, fix using `doc_type="api"` KB; do not guess.
-5. Per §1.8: reload if needed, `vpp_run_tool`, inspect `RunStatus` (Result/Message/Exception) to prove it works at runtime.
+5. Per §1.8: **always `vpp_load_file` first (mandatory — GroupRun only binds on reload)**, then `vpp_run_tool`, then inspect `RunStatus` (Result/Message/Exception) and `ScriptData` to prove it works at runtime.
 
 **Procedure (EDIT EXISTING SCRIPT):** `vpp_extract_script` (keep a copy) → edit → `vpp_inject_script` → validate as above.
 

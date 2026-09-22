@@ -43,6 +43,12 @@ namespace VppEasyBuilder
         // exported record PNGs — lives under there (AppPaths.Exports).
         private AppSettings _settings = AppSettings.Load();
 
+        // TEST MODE: when true, ignore all BYOK settings and run the bundled `claude` CLI against the
+        // user's native Claude.ai subscription (the OAuth login from `claude login`). No ANTHROPIC_*
+        // env vars are injected, and any inherited ones are stripped, so requests are NOT billed to an
+        // API key. Set back to false to restore normal BYOK (proxy/gateway) behavior.
+        private const bool NativeClaudeTestMode = true;
+
         public MainWindow()
         {
             InitializeComponent();
@@ -96,6 +102,9 @@ namespace VppEasyBuilder
             try
             {
                 await Task.Run(() => EnsureCognexEditorsLoaded());
+                // Back on the UI thread: warm the Cognex display COM subsystem before the first
+                // editor is shown, so its grey-colormap init doesn't fail cold on first launch.
+                CognexDisplayPrewarmer.Prewarm(LogToUI);
                 LoadVppFile();
                 SetupFileWatcher();
             }
@@ -412,8 +421,23 @@ namespace VppEasyBuilder
 
             try
             {
-                var editor = (System.Windows.Forms.Control)Activator.CreateInstance(editorType);
                 var subjectProp = editorType.GetProperty("Subject");
+
+                // Reuse the existing editor when the root type is unchanged (e.g. the same .vpp was
+                // rewritten on disk and reloaded). Tearing down and re-instantiating the editor each
+                // reload rebuilds its hosted Cognex COM display surface from scratch; doing that
+                // repeatedly — then immediately feeding it a freshly-run record tree — leaves the
+                // ActiveX display half-initialized and makes its image-selection combo throw
+                // CogDisplay.ClearImage8GreyColorMap → 0x80004005 on the next RecordChange. Just
+                // re-assigning Subject on the already-realized editor avoids that COM churn.
+                if (_vppEditor != null && _vppEditor.GetType() == editorType && subjectProp != null)
+                {
+                    subjectProp.SetValue(_vppEditor, _vppRoot);
+                    LogToUI($"[System] Rebound {_vppRoot.GetType().Name} in existing {editorType.Name}.");
+                    return;
+                }
+
+                var editor = (System.Windows.Forms.Control)Activator.CreateInstance(editorType);
                 if (subjectProp != null) subjectProp.SetValue(editor, _vppRoot);
 
                 // Dispose the previous editor before swapping; otherwise each VPP switch leaks a
@@ -458,7 +482,11 @@ namespace VppEasyBuilder
             {
                 _watcherDebounce.Stop();
                 LogToUI($"[System] VPP file updated by MCP Server. Reloading UI...");
-                LoadVppFile(autoRun: false);
+                // autoRun: true — a from-disk reload is ALWAYS a fresh object instance whose run
+                // state is empty (the AI's prior run belonged to a now-discarded instance), so we
+                // must re-run to produce record images. RefreshSmart only runs when the static
+                // image scan found nothing, so this won't clobber an image the .vpp shipped with.
+                LoadVppFile(autoRun: true);
             };
 
             _vppWatcher.Changed += (s, e) =>
@@ -483,7 +511,7 @@ namespace VppEasyBuilder
             string userText = TxtAiRequirement.Text.Trim();
             if (string.IsNullOrEmpty(userText)) return;
 
-            if (!_settings.HasApiKey)
+            if (!NativeClaudeTestMode && !_settings.HasApiKey)
             {
                 LogToUI("[System] Please set your API key in ⚙ Settings first.");
                 return;
@@ -532,15 +560,29 @@ namespace VppEasyBuilder
                 // Anthropic official endpoint; otherwise any Anthropic-compatible gateway (a native
                 // Kimi/DeepSeek/GLM endpoint, or a claude-code-router bridge for OpenAI-style models).
                 var childEnv = process.StartInfo.EnvironmentVariables;
-                if (!string.IsNullOrWhiteSpace(_settings.ApiKey))
+                if (NativeClaudeTestMode)
                 {
-                    childEnv["ANTHROPIC_API_KEY"] = _settings.ApiKey;
-                    childEnv.Remove("ANTHROPIC_AUTH_TOKEN"); // avoid a stale token shadowing the key
+                    // Native subscription: strip every credential/endpoint override so `claude` falls
+                    // back to the OAuth login (Claude.ai Pro/Max). Any of these would force API billing.
+                    childEnv.Remove("ANTHROPIC_API_KEY");
+                    childEnv.Remove("ANTHROPIC_AUTH_TOKEN");
+                    childEnv.Remove("ANTHROPIC_BASE_URL");
+                    childEnv.Remove("ANTHROPIC_MODEL");
+                    LogToUI("[System] Native Claude subscription mode (BYOK settings ignored).");
                 }
-                if (!string.IsNullOrWhiteSpace(_settings.BaseUrl))
-                    childEnv["ANTHROPIC_BASE_URL"] = _settings.BaseUrl;
-                if (!string.IsNullOrWhiteSpace(_settings.Model))
-                    childEnv["ANTHROPIC_MODEL"] = _settings.Model;
+                else
+                {
+                    // BYOK: feed the customer's own credentials to the child process.
+                    if (!string.IsNullOrWhiteSpace(_settings.ApiKey))
+                    {
+                        childEnv["ANTHROPIC_API_KEY"] = _settings.ApiKey;
+                        childEnv.Remove("ANTHROPIC_AUTH_TOKEN"); // avoid a stale token shadowing the key
+                    }
+                    if (!string.IsNullOrWhiteSpace(_settings.BaseUrl))
+                        childEnv["ANTHROPIC_BASE_URL"] = _settings.BaseUrl;
+                    if (!string.IsNullOrWhiteSpace(_settings.Model))
+                        childEnv["ANTHROPIC_MODEL"] = _settings.Model;
+                }
 
                 process.StartInfo.RedirectStandardInput = true;
                 process.StartInfo.RedirectStandardOutput = true;
@@ -644,6 +686,15 @@ namespace VppEasyBuilder
             {
                 JObject evt = JObject.Parse(line);
                 string type = evt["type"]?.ToString();
+
+                // Capture the session id from EVERY event that carries it (the very first `init`
+                // event already has it). This is critical: when the AI calls AskUserQuestion the app
+                // kills the process before a clean `result` event is ever emitted, so capturing the id
+                // only on `result` (as before) left _sessionId null → no --resume → the next turn
+                // started with ZERO prior context ("the AI forgot the plan"). Capturing it early means
+                // the id survives an interrupted turn and the follow-up turn correctly resumes.
+                string evtSid = evt["session_id"]?.ToString();
+                if (!string.IsNullOrEmpty(evtSid)) _sessionId = evtSid;
 
                 if (type == "system")
                 {
@@ -866,7 +917,7 @@ namespace VppEasyBuilder
                     StyleBubble(para, FillAi, ColorAi);
                     para.Inlines.Add(new Run("AI") { Foreground = ColorAi, FontWeight = FontWeights.Bold, FontSize = 10 });
                     para.Inlines.Add(new LineBreak());
-                    para.Inlines.Add(new Run(body) { Foreground = ColorBody });
+                    MarkdownRenderer.Append(para, body, ColorBody, ColorFinal, MonoFont);
                     break;
                 case "Tool":
                     para.Margin = new Thickness(6, 1, 0, 1);
@@ -876,7 +927,7 @@ namespace VppEasyBuilder
                 case "Final":
                     StyleBubble(para, FillFinal, ColorFinal);
                     para.Inlines.Add(new Run("✓  ") { Foreground = ColorFinal, FontWeight = FontWeights.Bold });
-                    para.Inlines.Add(new Run(body) { Foreground = ColorFinal });
+                    MarkdownRenderer.Append(para, body, ColorFinal, ColorAccent, MonoFont);
                     break;
                 case "System":
                     para.Inlines.Add(new Run(body) { Foreground = ColorSystem, FontStyle = FontStyles.Italic, FontSize = 11 });
