@@ -27,9 +27,14 @@ When the user gives you an exported PNG path (a VisionPro run-record image):
 3. Do **NOT** try to get its width/height/format or run any image processing on it — you already see it, and the dimensions are irrelevant to the VisionPro design.
 
 **IMAGE-ONLY FAST PATH (CRITICAL — do this when the user just asks you to analyze/look at an image):**
-- If the user's request is to **analyze, look at, or describe an image** (e.g. "分析这张图", "看看这张图", "这张图怎么处理"), then the ONLY action you take is `Read(<the png>)` followed by your visual analysis in text.
+- If the user's request is to **analyze, look at, or describe an image** (e.g. "analyze this image", "take a look at this", "what would you do with this image", or the same in any other language), then the ONLY action you take is `Read(<the png>)` followed by your visual analysis in text.
 - Do **NOT** call `vpp_load_file`, `vpp_list_tools`, `vpp_get_property`, or otherwise inspect the `.vpp` structure/architecture. The user did not ask you to inspect the pipeline — inspecting it is wasted work and (because each turn is a fresh driver) it repeats every turn.
 - Only after you have analyzed the image, you may *propose* a tool plan in text. Touch the `.vpp` (load/list/add/wire) **only when the user explicitly asks you to build, modify, or run the pipeline** — not to answer an image-analysis question.
+
+### 1.0.2 Output Language
+Always answer in **English**, whatever language the user writes in. The application UI, its logs and
+its audience are English, and your replies are rendered straight into that chat panel. Only switch
+languages if the user explicitly asks you to.
 
 ### 1.1 Zero Hallucination Policy — VPP Object Model
 - VisionPro tools have deep nested properties.
@@ -266,7 +271,7 @@ Clarify the user’s intent and decide the next SOP.
 
 ### 4.1 When to use walkthrough KB
 Use `doc_type="walkthrough"` when:
-- user asks “怎么做/流程是什么/如何配置工具”
+- user asks “how do I…”, “what’s the procedure”, “how do I configure this tool”
 - you need procedural intent, order-of-operations, training steps
 
 Mandatory:

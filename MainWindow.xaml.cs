@@ -1164,13 +1164,13 @@ namespace VppEasyBuilder
                 }
 
                 string graphicsNote = annotated
-                    ? "（含工具标注图形，如 blob 边界、卡尺等）"
-                    : "（仅原始图像，无标注图形）";
+                    ? " (with tool graphics composited in: blob boundaries, calipers, fixtures)"
+                    : " (raw image only, no tool graphics)";
                 string prompt =
-                    $"请分析这张 VisionPro 运行记录图像{graphicsNote}：\n" +
-                    $"- 记录路径 (record path): {sel.Path}\n" +
-                    $"- 已导出本地文件 (exported PNG): {pngPath}\n\n" +
-                    $"我的要求：";
+                    $"Analyze this VisionPro run-record image{graphicsNote}:\n" +
+                    $"- record path: {sel.Path}\n" +
+                    $"- exported PNG: {pngPath}\n\n" +
+                    $"What I want:";
 
                 TxtAiRequirement.Text = prompt;
                 TxtAiRequirement.Focus();
