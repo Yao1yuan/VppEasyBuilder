@@ -608,18 +608,16 @@ namespace VppEasyBuilder
                 process.BeginErrorReadLine();
 
                 var stopwatch = Stopwatch.StartNew();
-                var timer = new System.Windows.Threading.DispatcherTimer
-                {
-                    Interval = TimeSpan.FromSeconds(1)
-                };
-                Application.Current.Dispatcher.Invoke(() =>
-                {
-                    timer.Tick += (s, ev) =>
-                    {
-                        TxtTimeMetrics.Text = $"{stopwatch.Elapsed.TotalSeconds:F0}s";
-                    };
-                    timer.Start();
-                });
+                // Bind the timer to the UI dispatcher explicitly. We are on a thread-pool
+                // thread here (Task.Run), and the parameterless ctor would bind to *this*
+                // thread's dispatcher — one that never pumps messages, so the timer would
+                // never tick and the elapsed-seconds readout would stay frozen. This ctor
+                // overload also starts the timer, so there is no separate Start() call.
+                var timer = new System.Windows.Threading.DispatcherTimer(
+                    TimeSpan.FromSeconds(1),
+                    System.Windows.Threading.DispatcherPriority.Normal,
+                    (s, ev) => TxtTimeMetrics.Text = $"{stopwatch.Elapsed.TotalSeconds:F0}s",
+                    Application.Current.Dispatcher);
 
                 string fullPrompt = prompt;
                 if (!string.IsNullOrEmpty(_vppFilePath) && File.Exists(_vppFilePath))
@@ -661,22 +659,32 @@ namespace VppEasyBuilder
                 }
                 int pid = p.Id;
                 LogToUI($"[System] Stopping AI process tree (PID {pid})...");
-
-                using (var killer = new Process())
-                {
-                    killer.StartInfo.FileName = "taskkill";
-                    killer.StartInfo.Arguments = $"/F /T /PID {pid}";
-                    killer.StartInfo.UseShellExecute = false;
-                    killer.StartInfo.CreateNoWindow = true;
-                    killer.StartInfo.RedirectStandardOutput = true;
-                    killer.StartInfo.RedirectStandardError = true;
-                    killer.Start();
-                    killer.WaitForExit(3000);
-                }
+                KillProcessTree(pid);
             }
             catch (Exception ex)
             {
                 LogToUI($"[Error] Stop failed: {ex.Message}");
+            }
+        }
+
+        /// <summary>
+        /// Kills a process and everything it spawned. Deliberately free of UI calls so it is
+        /// safe to run while the window is closing, when LogToUI can no longer reach the chat.
+        /// cmd.exe -> claude -> VppDriver.exe is a three-deep tree, so /T is mandatory: killing
+        /// only the cmd.exe we launched would leave the driver alive holding the .vpp open.
+        /// </summary>
+        private static void KillProcessTree(int pid)
+        {
+            using (var killer = new Process())
+            {
+                killer.StartInfo.FileName = "taskkill";
+                killer.StartInfo.Arguments = $"/F /T /PID {pid}";
+                killer.StartInfo.UseShellExecute = false;
+                killer.StartInfo.CreateNoWindow = true;
+                killer.StartInfo.RedirectStandardOutput = true;
+                killer.StartInfo.RedirectStandardError = true;
+                killer.Start();
+                killer.WaitForExit(3000);
             }
         }
 
@@ -846,12 +854,21 @@ namespace VppEasyBuilder
 
         private void LogToUI(string msg)
         {
-            Application.Current.Dispatcher.Invoke(() =>
-            {
-                var para = BuildLogParagraph(msg);
-                RtbAiLog.Document.Blocks.Add(para);
-                RtbAiLog.ScrollToEnd();
-            });
+            // Fire-and-forget. This is called from the stdout reader thread, and with
+            // --output-format=stream-json --verbose that is one call per event; a blocking
+            // Invoke stalled the reader on every single line. BeginInvoke keeps ordering
+            // (same priority = same queue) without the round-trip, and Background priority
+            // lets typing and clicks stay ahead of log rendering.
+            var dispatcher = Application.Current?.Dispatcher;
+            if (dispatcher == null) return;   // app is shutting down; nothing to render into
+            dispatcher.BeginInvoke(
+                System.Windows.Threading.DispatcherPriority.Background,
+                new Action(() =>
+                {
+                    var para = BuildLogParagraph(msg);
+                    RtbAiLog.Document.Blocks.Add(para);
+                    RtbAiLog.ScrollToEnd();
+                }));
         }
 
         private Paragraph BuildLogParagraph(string msg)
@@ -1186,6 +1203,15 @@ namespace VppEasyBuilder
         protected override void OnClosed(EventArgs e)
         {
             base.OnClosed(e);
+            // Kill the agent first: closing the window while a turn is running used to orphan
+            // the whole cmd.exe/claude/VppDriver tree, and the surviving driver kept the .vpp
+            // open — which then blocked the next launch from loading it.
+            try
+            {
+                var p = _aiProcess;
+                if (p != null && !p.HasExited) KillProcessTree(p.Id);
+            }
+            catch { }
             try
             {
                 _vppWatcher?.Dispose();
