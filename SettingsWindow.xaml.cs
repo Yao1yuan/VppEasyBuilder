@@ -4,11 +4,6 @@ using Microsoft.Win32;
 
 namespace VppEasyBuilder
 {
-    /// <summary>
-    /// BYOK provider settings dialog. Edits a copy of the live <see cref="AppSettings"/> and only
-    /// commits (persists + signals success) when the user clicks Save, so Cancel leaves the running
-    /// app untouched.
-    /// </summary>
     public partial class SettingsWindow : Window
     {
         private readonly AppSettings _settings;
@@ -18,27 +13,33 @@ namespace VppEasyBuilder
             InitializeComponent();
             _settings = settings;
 
-            TxtBaseUrl.Text = settings.BaseUrl;
-            PwdApiKey.Password = settings.ApiKey;
-            TxtModel.Text = settings.Model;
+            TxtKiroPath.Text = settings.KiroPath;
+            CmbModel.Text = settings.Model;
             TxtDriverPath.Text = settings.DriverPath;
 
             BtnSave.Click += BtnSave_Click;
             BtnCancel.Click += (s, e) => { DialogResult = false; Close(); };
             BtnBrowseDriver.Click += BtnBrowseDriver_Click;
             BtnTest.Click += BtnTest_Click;
+            BtnBrowseKiro.Click += (s, e) =>
+            {
+                var dlg = new OpenFileDialog { Filter = "Kiro CLI (kiro-cli.exe)|kiro-cli.exe", Title = "Locate Kiro CLI" };
+                if (dlg.ShowDialog() == true) TxtKiroPath.Text = dlg.FileName;
+            };
+            Loaded += BtnTest_Click;
         }
 
         private async void BtnTest_Click(object sender, RoutedEventArgs e)
         {
             BtnTest.IsEnabled = false;
-            SetStatus("Testing…", "#CCCCCC");
+            SetStatus("Loading Kiro models…", "#CCCCCC");
             try
             {
-                var result = await ApiConnectionTester.TestAsync(
-                    TxtBaseUrl.Text, PwdApiKey.Password, TxtModel.Text);
-                SetStatus((result.Ok ? "✓  " : "✗  ") + result.Message,
-                    result.Ok ? "#4ADE80" : "#F87171");
+                var models = await KiroCli.ListModelsAsync(TxtKiroPath.Text.Trim());
+                string selected = CmbModel.Text;
+                CmbModel.ItemsSource = models;
+                CmbModel.Text = selected;
+                SetStatus($"Loaded {models.Count} Kiro models. Select a model and Save.", "#4ADE80");
             }
             catch (System.Exception ex)
             {
@@ -68,9 +69,13 @@ namespace VppEasyBuilder
 
         private void BtnSave_Click(object sender, RoutedEventArgs e)
         {
-            _settings.BaseUrl = TxtBaseUrl.Text.Trim();
-            _settings.ApiKey = PwdApiKey.Password;
-            _settings.Model = TxtModel.Text.Trim();
+            if (KiroCli.ResolveExecutable(TxtKiroPath.Text.Trim()) == null)
+            {
+                SetStatus("Kiro CLI not found. Select kiro-cli.exe or correct PATH.", "#F87171");
+                return;
+            }
+            _settings.KiroPath = TxtKiroPath.Text.Trim();
+            _settings.Model = CmbModel.Text.Trim();
             _settings.DriverPath = TxtDriverPath.Text.Trim();
 
             try

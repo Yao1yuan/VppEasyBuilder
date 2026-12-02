@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType><TargetFramework>net48</TargetFramework>
+    <LangVersion>10.0</LangVersion><Nullable>enable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Newtonsoft.Json" Version="13.0.4" />
+    <Compile Include="../../Models/KiroCli.cs" Link="KiroCli.cs" />
+    <Compile Include="../../Models/KiroStreamReader.cs" Link="KiroStreamReader.cs" />
+    <Compile Include="../../Models/McpConfig.cs" Link="McpConfig.cs" />
+    <Compile Include="../../Models/AppSettings.cs" Link="AppSettings.cs" />
+  </ItemGroup>
+</Project>

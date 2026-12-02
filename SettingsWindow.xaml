@@ -1,21 +1,13 @@
 <Window x:Class="VppEasyBuilder.SettingsWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Settings — AI Provider (BYOK)"
+        Title="Settings — Kiro Model"
         Height="520" Width="600"
         Background="#1E1E1E" Foreground="#E0E0E0"
         WindowStartupLocation="CenterOwner" ResizeMode="NoResize" ShowInTaskbar="False">
 
     <Window.Resources>
         <Style TargetType="TextBox">
-            <Setter Property="Background" Value="#2D2D30"/>
-            <Setter Property="Foreground" Value="#E0E0E0"/>
-            <Setter Property="BorderBrush" Value="#555555"/>
-            <Setter Property="BorderThickness" Value="1"/>
-            <Setter Property="Padding" Value="6"/>
-            <Setter Property="CaretBrush" Value="#E0E0E0"/>
-        </Style>
-        <Style TargetType="PasswordBox">
             <Setter Property="Background" Value="#2D2D30"/>
             <Setter Property="Foreground" Value="#E0E0E0"/>
             <Setter Property="BorderBrush" Value="#555555"/>
@@ -52,20 +44,16 @@
         </Grid.RowDefinitions>
 
         <StackPanel Grid.Row="0">
-            <TextBlock Text="API Endpoint (Base URL)" Style="{StaticResource Label}"/>
-            <TextBox x:Name="TxtBaseUrl"/>
+            <TextBlock Text="Kiro model" Style="{StaticResource Label}"/>
+            <ComboBox x:Name="CmbModel" IsEditable="True" Padding="6" Foreground="#202020"/>
             <TextBlock Style="{StaticResource Hint}"
-                       Text="Leave empty for Anthropic official. Or point at any Anthropic-compatible endpoint (Kimi / DeepSeek / GLM native, or a claude-code-router bridge)."/>
-
-            <TextBlock Text="API Key" Style="{StaticResource Label}"/>
-            <PasswordBox x:Name="PwdApiKey"/>
-            <TextBlock Style="{StaticResource Hint}"
-                       Text="Stored encrypted on this machine (DPAPI, current user). Never written in clear text."/>
-
-            <TextBlock Text="Model (optional)" Style="{StaticResource Label}"/>
-            <TextBox x:Name="TxtModel"/>
-            <TextBlock Style="{StaticResource Hint}"
-                       Text="Leave empty for the endpoint default. For non-Claude models, agentic tool-calling quality varies — Claude is recommended."/>
+                       Text="Refresh to load models available to your Kiro account, or enter a model ID. Leave empty for the CLI default. Changes apply to the next message."/>
+            <TextBlock Text="Kiro CLI executable (optional override)" Style="{StaticResource Label}"/>
+            <DockPanel>
+                <Button x:Name="BtnBrowseKiro" DockPanel.Dock="Right" Content="Browse…" Margin="6,0,0,0"/>
+                <TextBox x:Name="TxtKiroPath"/>
+            </DockPanel>
+            <TextBlock Style="{StaticResource Hint}" Text="Uses your Kiro CLI login. Run kiro-cli login in a terminal once, then refresh models. Leave path empty to search PATH."/>
 
             <TextBlock Text="VppDriver.exe path (optional override)" Style="{StaticResource Label}"/>
             <Grid>
@@ -83,11 +71,11 @@
         <Border Grid.Row="1" Background="#252526" BorderBrush="#3E3E42" BorderThickness="1" CornerRadius="4"
                 Padding="10,8" Margin="0,12,0,0">
             <TextBlock x:Name="TxtTestStatus" TextWrapping="Wrap" FontSize="12" Foreground="#888888"
-                       Text="Click “Test Connection” to verify the endpoint, key and model."/>
+                       Text="Refresh models to check Kiro access."/>
         </Border>
 
         <Grid Grid.Row="2" Margin="0,12,0,0">
-            <Button x:Name="BtnTest" Content="🔌 Test Connection" HorizontalAlignment="Left" Width="170"/>
+            <Button x:Name="BtnTest" Content="Refresh models" HorizontalAlignment="Left" Width="170"/>
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
                 <Button x:Name="BtnCancel" Content="Cancel" Width="90" Margin="0,0,8,0"/>
                 <Button x:Name="BtnSave" Content="Save" Width="90"

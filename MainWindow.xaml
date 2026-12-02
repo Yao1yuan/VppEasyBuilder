@@ -253,7 +253,7 @@
             <Border Grid.Row="0" Background="{StaticResource Surface}" Padding="16,10" BorderBrush="{StaticResource BorderSubtle}" BorderThickness="0,0,0,1">
                 <StackPanel Orientation="Horizontal">
                     <Button Content="📂  Open VPP…" x:Name="BtnOpenVpp" Height="32" Margin="0,0,8,0"/>
-                    <Button Content="⚙  Settings" x:Name="BtnSettings" Height="32" Margin="0,0,16,0"/>
+                    <Button Content="⚙  Model" x:Name="BtnSettings" Height="32" Margin="0,0,16,0"/>
                     <Border Background="{StaticResource SurfaceElevated}" CornerRadius="6" Padding="10,4" VerticalAlignment="Center">
                         <TextBlock x:Name="TxtCurrentVpp" Text="No VPP loaded" FontSize="12" Foreground="{StaticResource TextSecondary}"
                                    VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="540"/>

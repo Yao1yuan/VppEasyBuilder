@@ -15,7 +15,7 @@ The goal is to provide a 10x development experience for professionals who unders
 - Added quick action macros and Enter-to-send support for chat input.
 
 ### v0.1 — AI streaming integration
-- Spawns `claude -p` (or `ccr code -p`) via stdio with `--output-format=stream-json --verbose`
+- Spawns native `kiro-cli chat --v3 --no-interactive --output-format stream-json` via stdio; model selection replaces provider/API-key settings. See [Kiro integration](docs/kiro-integration.md).
 - Streams events in real time (`[AI]`, `[Tool] Calling X...`, `[Tool] OK`, `[Final]`)
 - UTF-8 stdin/stdout so Chinese prompts and outputs don't corrupt
 - Session resume via `--resume <session_id>` to preserve context across requests

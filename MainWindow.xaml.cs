@@ -32,22 +32,15 @@ namespace VppEasyBuilder
         private System.Windows.Threading.DispatcherTimer _watcherDebounce;
         private Process _aiProcess;
         private bool _isWaitingForResponse;
-        private string _sessionId;
-        private string _lastAiText = "";
+        private string? _sessionId;
         private List<CogRecordImage> _records = new List<CogRecordImage>();
         private RecordImageRenderer _renderer;
 
-        // BYOK provider settings (endpoint / API key / model). Loaded at startup, re-loaded
-        // whenever the Settings dialog commits. claude -p runs with AppPaths.Workspace as its cwd;
-        // anything the AI must Read without a (non-interactive, impossible) permission prompt — e.g.
-        // exported record PNGs — lives under there (AppPaths.Exports).
         private AppSettings _settings = AppSettings.Load();
-
-        // TEST MODE: when true, ignore all BYOK settings and run the bundled `claude` CLI against the
-        // user's native Claude.ai subscription (the OAuth login from `claude login`). No ANTHROPIC_*
-        // env vars are injected, and any inherited ones are stripped, so requests are NOT billed to an
-        // API key. Set back to false to restore normal BYOK (proxy/gateway) behavior.
-        private const bool NativeClaudeTestMode = true;
+        private KiroStreamReader _kiroStream = new KiroStreamReader();
+        private Run? _streamingText;
+        private volatile bool _stopRequested;
+        private bool _closeAfterStop;
 
         public MainWindow()
         {
@@ -82,6 +75,13 @@ namespace VppEasyBuilder
             // deferred until after the window is shown, so it paints immediately instead of freezing
             // on a blank frame while ~dozens of assemblies load. See OnWindowLoaded.
             Loaded += OnWindowLoaded;
+            Closing += (s, e) =>
+            {
+                if (!_isWaitingForResponse) return;
+                e.Cancel = true; // Keep the dispatcher alive until output callbacks have drained.
+                _closeAfterStop = true;
+                StopAiProcess();
+            };
         }
 
         private bool _startupInitDone;
@@ -153,28 +153,28 @@ namespace VppEasyBuilder
         }
 
         /// <summary>
-        /// (Re)generates the workspace .mcp.json so claude can spawn the MCP driver. The absolute
+        /// (Re)generates the workspace Kiro agent with its embedded MCP driver. The absolute
         /// driver path is machine-specific, so this runs at startup and after any settings change.
         /// </summary>
-        private void EnsureMcpConfig()
+        private bool EnsureMcpConfig()
         {
             string? driver = AppPaths.ResolveDriverExe(_settings.DriverPath);
             if (driver == null)
             {
-                LogToUI("[System Error] VppDriver.exe not found. Set its path in ⚙ Settings, " +
+                LogToUI("[System Error] VppDriver.exe not found. Set its path in ⚙ Model, " +
                         "or place it in the install 'driver' folder.");
-                return;
+                return false;
             }
-            try { McpConfig.Write(AppPaths.McpConfigFile, driver); }
-            catch (Exception ex) { LogToUI($"[System Error] Failed to write MCP config: {ex.Message}"); }
+            try { McpConfig.Write(AppPaths.McpConfigFile, driver); return true; }
+            catch (Exception ex) { LogToUI($"[System Error] Failed to write MCP config: {ex.Message}"); return false; }
         }
 
         /// <summary>Surfaces missing prerequisites as friendly chat messages instead of cryptic failures.</summary>
         private void Preflight()
         {
-            if (!_settings.HasApiKey)
-                LogToUI("[System] No API key set. Open ⚙ Settings to enter your Anthropic-compatible " +
-                        "API key (and optional Base URL / Model) before sending.");
+            if (_settings.LoadWarning != null) LogToUI("[System] " + _settings.LoadWarning);
+            if (KiroCli.ResolveExecutable(_settings.KiroPath) == null)
+                LogToUI("[System] Kiro CLI not found. Open Model settings and select kiro-cli.exe.");
             if (AppPaths.SkillFile == null)
                 LogToUI("[System] Expert skill file not bundled (assets\\skills\\...); the AI will run " +
                         "without the VisionPro system prompt.");
@@ -182,12 +182,20 @@ namespace VppEasyBuilder
 
         private void BtnSettings_Click(object sender, RoutedEventArgs e)
         {
+            if (_isWaitingForResponse) return;
             var dlg = new SettingsWindow(AppSettings.Load()) { Owner = this };
             if (dlg.ShowDialog() == true)
             {
+                var previous = _settings;
                 _settings = AppSettings.Load();
+                if (previous.DriverPath != _settings.DriverPath || previous.KiroPath != _settings.KiroPath
+                    || (!string.IsNullOrEmpty(previous.Model) && string.IsNullOrEmpty(_settings.Model)))
+                {
+                    _sessionId = null;
+                    LogToUI("[System] Session reset for the new CLI, driver or default model.");
+                }
                 EnsureMcpConfig();
-                LogToUI("[System] Settings saved.");
+                LogToUI("[System] Kiro model: " + (string.IsNullOrEmpty(_settings.Model) ? "CLI default" : _settings.Model));
             }
         }
 
@@ -511,14 +519,18 @@ namespace VppEasyBuilder
             string userText = TxtAiRequirement.Text.Trim();
             if (string.IsNullOrEmpty(userText)) return;
 
-            if (!NativeClaudeTestMode && !_settings.HasApiKey)
+            if (KiroCli.ResolveExecutable(_settings.KiroPath) == null || AppPaths.ResolveDriverExe(_settings.DriverPath) == null)
             {
-                LogToUI("[System] Please set your API key in ⚙ Settings first.");
+                LogToUI("[System Error] Configure Kiro CLI and VppDriver in Model settings first.");
                 return;
             }
-
+            if (!EnsureMcpConfig()) return;
+            _stopRequested = false;
+            _streamingText = null;
+            BtnSettings.IsEnabled = false;
+            BtnResetSession.IsEnabled = false;
+            BtnOpenVpp.IsEnabled = false;
             _isWaitingForResponse = true;
-            _lastAiText = "";
             BtnGenerateRun.Content = "⏹ Stop";
             TxtStatus.Text = "Thinking…";
             TxtStatus.Foreground = ColorAccent;
@@ -527,74 +539,39 @@ namespace VppEasyBuilder
             LogToUI($"[User] {userText}");
             TxtAiRequirement.Clear();
 
-            await Task.Run(() => RunCcrCommand(userText));
+            await Task.Run(() => RunKiroCommand(userText));
         }
 
-        private void RunCcrCommand(string prompt)
+        private void RunKiroCommand(string prompt)
         {
+            System.Windows.Threading.DispatcherTimer? timer = null;
+            Process? process = null;
             try
             {
-                string targetDirectory = AppPaths.Workspace;
-
-                var process = new Process();
-                process.StartInfo.FileName = "cmd.exe";
-                string? skillPath = AppPaths.SkillFile;
-                string skillArg = skillPath != null ? $" --system-prompt-file \"{skillPath}\"" : "";
-                // Whitelist is generated from the same constant that names the MCP server in
-                // .mcp.json (McpConfig.ServerName) — they cannot drift apart and silently break.
-                string allowedTools = McpConfig.AllowedTools();
-                // Hard-block the shell/web tools. The whitelist alone does NOT stop claude from
-                // reaching for Bash/PowerShell, and the agent was observed flailing with them
-                // (System.Drawing/PIL just to read an image it already sees via the Read tool).
-                // Everything this product needs is MCP (vpp_*/kb_*) + Read; deny the rest so the
-                // model can't waste turns on shell — and can't run arbitrary commands on a
-                // customer machine.
-                string disallowedTools = McpConfig.DisallowedTools();
-                string mcpArg = $" --mcp-config \"{AppPaths.McpConfigFile}\"";
-                string resumeArg = !string.IsNullOrEmpty(_sessionId) ? $" --resume {_sessionId}" : "";
-                process.StartInfo.Arguments = $"/c claude -p --output-format=stream-json --verbose --permission-mode=acceptEdits --allowedTools \"{allowedTools}\" --disallowedTools \"{disallowedTools}\"{mcpArg}{skillArg}{resumeArg}";
-                process.StartInfo.WorkingDirectory = targetDirectory;
-                process.StartInfo.UseShellExecute = false;
-
-                // BYOK: feed the customer's own credentials to the child process. BaseUrl empty =>
-                // Anthropic official endpoint; otherwise any Anthropic-compatible gateway (a native
-                // Kimi/DeepSeek/GLM endpoint, or a claude-code-router bridge for OpenAI-style models).
-                var childEnv = process.StartInfo.EnvironmentVariables;
-                if (NativeClaudeTestMode)
+                process = new Process
                 {
-                    // Native subscription: strip every credential/endpoint override so `claude` falls
-                    // back to the OAuth login (Claude.ai Pro/Max). Any of these would force API billing.
-                    childEnv.Remove("ANTHROPIC_API_KEY");
-                    childEnv.Remove("ANTHROPIC_AUTH_TOKEN");
-                    childEnv.Remove("ANTHROPIC_BASE_URL");
-                    childEnv.Remove("ANTHROPIC_MODEL");
-                    LogToUI("[System] Native Claude subscription mode (BYOK settings ignored).");
-                }
-                else
+                    StartInfo = KiroCli.StartInfo(_settings.KiroPath, KiroCli.ChatArguments(_settings.Model, _sessionId))
+                };
+                _kiroStream = new KiroStreamReader();
+                _kiroStream.Log += LogToUI;
+                _kiroStream.TextChanged += text => Application.Current.Dispatcher.Invoke(() =>
                 {
-                    // BYOK: feed the customer's own credentials to the child process.
-                    if (!string.IsNullOrWhiteSpace(_settings.ApiKey))
+                    if (_streamingText == null)
                     {
-                        childEnv["ANTHROPIC_API_KEY"] = _settings.ApiKey;
-                        childEnv.Remove("ANTHROPIC_AUTH_TOKEN"); // avoid a stale token shadowing the key
+                        _streamingText = new Run();
+                        var paragraph = new Paragraph { Margin = new Thickness(0, 5, 0, 5) };
+                        paragraph.Inlines.Add(new Run("[AI] ") { Foreground = ColorAccent });
+                        paragraph.Inlines.Add(_streamingText);
+                        RtbAiLog.Document.Blocks.Add(paragraph);
                     }
-                    if (!string.IsNullOrWhiteSpace(_settings.BaseUrl))
-                        childEnv["ANTHROPIC_BASE_URL"] = _settings.BaseUrl;
-                    if (!string.IsNullOrWhiteSpace(_settings.Model))
-                        childEnv["ANTHROPIC_MODEL"] = _settings.Model;
-                }
-
-                process.StartInfo.RedirectStandardInput = true;
-                process.StartInfo.RedirectStandardOutput = true;
-                process.StartInfo.RedirectStandardError = true;
-                process.StartInfo.CreateNoWindow = true;
-                process.StartInfo.StandardOutputEncoding = Encoding.UTF8;
-                process.StartInfo.StandardErrorEncoding = Encoding.UTF8;
-
+                    _streamingText.Text = text;
+                    RtbAiLog.ScrollToEnd();
+                });
                 process.OutputDataReceived += (s, ev) =>
                 {
                     if (string.IsNullOrEmpty(ev.Data)) return;
-                    HandleStreamEvent(ev.Data);
+                    _kiroStream.Accept(ev.Data);
+                    if (_kiroStream.SessionId != null) _sessionId = _kiroStream.SessionId;
                 };
                 process.ErrorDataReceived += (s, ev) =>
                 {
@@ -602,18 +579,20 @@ namespace VppEasyBuilder
                         LogToUI($"[stderr] {ev.Data}");
                 };
 
+                if (_stopRequested) return;
                 process.Start();
                 _aiProcess = process;
+                if (_stopRequested) StopAiProcess();
                 process.BeginOutputReadLine();
                 process.BeginErrorReadLine();
 
                 var stopwatch = Stopwatch.StartNew();
-                var timer = new System.Windows.Threading.DispatcherTimer
-                {
-                    Interval = TimeSpan.FromSeconds(1)
-                };
                 Application.Current.Dispatcher.Invoke(() =>
                 {
+                    timer = new System.Windows.Threading.DispatcherTimer
+                    {
+                        Interval = TimeSpan.FromSeconds(1)
+                    };
                     timer.Tick += (s, ev) =>
                     {
                         TxtTimeMetrics.Text = $"{stopwatch.Elapsed.TotalSeconds:F0}s";
@@ -636,21 +615,42 @@ namespace VppEasyBuilder
                 process.WaitForExit();
                 stopwatch.Stop();
                 Application.Current.Dispatcher.Invoke(() => timer.Stop());
-                LogToUI($"[System] Done in {stopwatch.Elapsed.TotalSeconds:F1}s");
+                if (_stopRequested) LogToUI("[System] Stopped.");
+                else if (process.ExitCode != 0 || _kiroStream.Failed)
+                    LogToUI($"[System Error] Kiro exited with code {process.ExitCode}. Check the error above; if not logged in, run kiro-cli login.");
+                else if (!_kiroStream.Finished)
+                    LogToUI("[System Error] Kiro ended without a completion event.");
+                else LogToUI($"[System] Done in {stopwatch.Elapsed.TotalSeconds:F1}s");
             }
             catch (Exception ex)
             {
                 LogToUI($"[System Error] {ex.Message}");
+                // Disposing Process alone does not stop Kiro or its MCP child.
+                if (_aiProcess != null)
+                {
+                    StopAiProcess();
+                    if (process != null && process.WaitForExit(5000)) process.WaitForExit();
+                }
             }
             finally
             {
                 _aiProcess = null;
+                process?.Dispose();
+                Application.Current.Dispatcher.Invoke(() =>
+                {
+                    timer?.Stop();
+                    BtnSettings.IsEnabled = true;
+                    BtnResetSession.IsEnabled = true;
+                    BtnOpenVpp.IsEnabled = true;
+                });
                 UnlockGenerateButton();
+                Application.Current.Dispatcher.Invoke(() => { if (_closeAfterStop) Close(); });
             }
         }
 
         private void StopAiProcess()
         {
+            _stopRequested = true;
             try
             {
                 var p = _aiProcess;
@@ -678,125 +678,6 @@ namespace VppEasyBuilder
             {
                 LogToUI($"[Error] Stop failed: {ex.Message}");
             }
-        }
-
-        private void HandleStreamEvent(string line)
-        {
-            try
-            {
-                JObject evt = JObject.Parse(line);
-                string type = evt["type"]?.ToString();
-
-                // Capture the session id from EVERY event that carries it (the very first `init`
-                // event already has it). This is critical: when the AI calls AskUserQuestion the app
-                // kills the process before a clean `result` event is ever emitted, so capturing the id
-                // only on `result` (as before) left _sessionId null → no --resume → the next turn
-                // started with ZERO prior context ("the AI forgot the plan"). Capturing it early means
-                // the id survives an interrupted turn and the follow-up turn correctly resumes.
-                string evtSid = evt["session_id"]?.ToString();
-                if (!string.IsNullOrEmpty(evtSid)) _sessionId = evtSid;
-
-                if (type == "system")
-                {
-                    string subtype = evt["subtype"]?.ToString();
-                    if (subtype == "init") LogToUI("[System] AI initialized, thinking...");
-                }
-                else if (type == "assistant")
-                {
-                    var content = evt["message"]?["content"] as JArray;
-                    if (content == null) return;
-                    foreach (var item in content)
-                    {
-                        string itemType = item["type"]?.ToString();
-                        if (itemType == "text")
-                        {
-                            string text = item["text"]?.ToString();
-                            if (!string.IsNullOrWhiteSpace(text))
-                            {
-                                _lastAiText = text;
-                                LogToUI($"[AI] {text}");
-                            }
-                        }
-                        else if (itemType == "tool_use")
-                        {
-                            string toolName = item["name"]?.ToString();
-
-                            if (toolName == "AskUserQuestion")
-                            {
-                                HandleAiQuestion(item["input"] as JObject);
-                                return;
-                            }
-
-                            string shortName = toolName?.StartsWith("mcp__visionpro__") == true
-                                ? toolName.Substring("mcp__visionpro__".Length)
-                                : toolName;
-                            string argsPreview = FormatToolArgs(item["input"] as JObject);
-                            LogToUI($"[Tool] {shortName}({argsPreview})");
-                        }
-                    }
-                }
-                else if (type == "user")
-                {
-                    var content = evt["message"]?["content"] as JArray;
-                    if (content == null) return;
-                    foreach (var item in content)
-                    {
-                        if (item["type"]?.ToString() == "tool_result")
-                        {
-                            bool isError = item["is_error"]?.Value<bool>() ?? false;
-                            string resultText = item["content"]?.ToString();
-                            if (isError)
-                            {
-                                LogToUI($"   ↳ [Error] {Truncate(resultText, 200)}");
-                            }
-                            else
-                            {
-                                LogToUI($"   ↳ [OK] {Truncate(resultText, 120)}");
-                            }
-                        }
-                    }
-                }
-                else if (type == "result")
-                {
-                    string sid = evt["session_id"]?.ToString();
-                    if (!string.IsNullOrEmpty(sid)) _sessionId = sid;
-
-                    bool isError = evt["is_error"]?.Value<bool>() ?? false;
-                    string result = evt["result"]?.ToString();
-                    if (isError)
-                    {
-                        LogToUI($"[Claude Error] {result}");
-                    }
-                    else if (!string.IsNullOrWhiteSpace(result)
-                             && result.Trim() != _lastAiText.Trim())
-                    {
-                        // The success result is normally identical to the last streamed [AI]
-                        // message; only print it when it carries something new (e.g. a tool-only
-                        // turn produced no final assistant text), to avoid showing it twice.
-                        LogToUI($"[Final] {result}");
-                    }
-                }
-            }
-            catch
-            {
-                LogToUI($"[Raw] {Truncate(line, 300)}");
-            }
-        }
-
-        private static string FormatToolArgs(JObject input)
-        {
-            if (input == null) return "";
-            var parts = new System.Collections.Generic.List<string>();
-            foreach (var prop in input.Properties())
-            {
-                string v;
-                var token = prop.Value;
-                if (token.Type == JTokenType.String) v = $"\"{Truncate(token.ToString(), 60)}\"";
-                else if (token.Type == JTokenType.Array || token.Type == JTokenType.Object) v = Truncate(token.ToString(Newtonsoft.Json.Formatting.None), 60);
-                else v = token.ToString();
-                parts.Add($"{prop.Name}={v}");
-            }
-            return string.Join(", ", parts);
         }
 
         private static string Truncate(string s, int max)
@@ -932,7 +813,7 @@ namespace VppEasyBuilder
                 case "System":
                     para.Inlines.Add(new Run(body) { Foreground = ColorSystem, FontStyle = FontStyles.Italic, FontSize = 11 });
                     break;
-                case "Claude Error":
+                case "Kiro Error":
                 case "System Error":
                 case "Error":
                     para.Inlines.Add(new Run("✗ " + tag + ": ") { Foreground = ColorError, FontWeight = FontWeights.Bold });
@@ -948,66 +829,6 @@ namespace VppEasyBuilder
                     para.Inlines.Add(new Run(body) { Foreground = ColorBody });
                     break;
             }
-        }
-
-        private void HandleAiQuestion(JObject input)
-        {
-            Application.Current.Dispatcher.Invoke(() =>
-            {
-                var questions = input?["questions"] as JArray;
-                string question = "AI is asking a question.";
-                JArray options = null;
-                if (questions != null && questions.Count > 0)
-                {
-                    question = questions[0]["question"]?.ToString() ?? question;
-                    options = questions[0]["options"] as JArray;
-                }
-
-                var block = new Paragraph
-                {
-                    Background = new SolidColorBrush(Color.FromRgb(60, 45, 20)),
-                    Padding = new Thickness(12, 8, 12, 10),
-                    Margin = new Thickness(0, 8, 0, 8)
-                };
-                block.Inlines.Add(new Run("🤔  AI needs your input\n")
-                {
-                    FontWeight = FontWeights.Bold, FontSize = 13,
-                    Foreground = new SolidColorBrush(Color.FromRgb(255, 180, 80))
-                });
-                block.Inlines.Add(new Run(question)
-                {
-                    Foreground = Brushes.White, FontSize = 12
-                });
-                if (options != null)
-                {
-                    foreach (var opt in options)
-                    {
-                        string label = opt["label"]?.ToString() ?? "";
-                        string desc = opt["description"]?.ToString() ?? "";
-                        block.Inlines.Add(new Run($"\n  • {label}")
-                        {
-                            FontWeight = FontWeights.SemiBold,
-                            Foreground = new SolidColorBrush(Color.FromRgb(210, 210, 210))
-                        });
-                        if (!string.IsNullOrEmpty(desc))
-                            block.Inlines.Add(new Run($" — {desc}")
-                            {
-                                Foreground = new SolidColorBrush(Color.FromRgb(160, 160, 160))
-                            });
-                    }
-                }
-                block.Inlines.Add(new Run("\n\n→ Type your answer below and click Send to resume.")
-                {
-                    FontStyle = FontStyles.Italic,
-                    Foreground = new SolidColorBrush(Color.FromRgb(140, 200, 110))
-                });
-                RtbAiLog.Document.Blocks.Add(block);
-                RtbAiLog.ScrollToEnd();
-
-                StopAiProcess();
-                TxtAiRequirement.Focus();
-                Keyboard.Focus(TxtAiRequirement);
-            });
         }
 
         // ============= Record Browser =============
@@ -1126,9 +947,9 @@ namespace VppEasyBuilder
 
             try
             {
-                // Export inside the workspace (claude's cwd) so the AI can Read it without a
+                // Export inside the workspace (Kiro's working directory) so the AI can Read it without a
                 // permission prompt — files under %TEMP% are outside cwd and get blocked in
-                // the non-interactive claude -p session.
+                // the non-interactive Kiro CLI session.
                 string dir = AppPaths.Exports;
                 Directory.CreateDirectory(dir);
                 string safe = Regex.Replace(sel.Path, "[^A-Za-z0-9_.-]", "_");

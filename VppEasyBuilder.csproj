@@ -51,13 +51,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <!-- DPAPI (System.Security.Cryptography.ProtectedData) for encrypting the BYOK API key at rest -->
-    <Reference Include="System.Security" />
-    <!-- HttpClient for the "Test Connection" probe against the Anthropic-compatible endpoint -->
-    <Reference Include="System.Net.Http" />
-  </ItemGroup>
-
-  <ItemGroup>
+    <Compile Remove="tests\**\*.cs" />
     <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.8" />
     <PackageReference Include="Newtonsoft.Json" Version="13.0.4" />
   </ItemGroup>
@@ -71,19 +65,16 @@
     </Content>
   </ItemGroup>
 
-  <!-- Refresh the bundled MCP driver from the VppDriver build output on every build so the shipped
-       driver can never drift behind the source (this previously caused inject_script to fail with a
-       stale binary). Only the code files are overwritten; the runtime deps already in driver\
-       (e_sqlite3, license.key, etc.) are left untouched. Requires VppDriver to be built first for
-       the matching $(Configuration)/$(Platform); skipped silently if it has not been. -->
-  <Target Name="CopyVppDriver" AfterTargets="Build"
-          Condition="Exists('$(MSBuildProjectDirectory)\..\VppDriver\bin\$(Platform)\$(Configuration)\VppDriver.exe')">
-    <ItemGroup>
-      <_VppDriverBin Include="$(MSBuildProjectDirectory)\..\VppDriver\bin\$(Platform)\$(Configuration)\VppDriver.exe" />
-      <_VppDriverBin Include="$(MSBuildProjectDirectory)\..\VppDriver\bin\$(Platform)\$(Configuration)\VppDriver.exe.config" />
-      <_VppDriverBin Include="$(MSBuildProjectDirectory)\..\VppDriver\bin\$(Platform)\$(Configuration)\VppDriver.pdb" />
+  <!-- Build the sibling AGI checkout first. Override VppDriverOutputDir for other layouts. -->
+  <PropertyGroup>
+    <VppDriverOutputDir Condition="'$(VppDriverOutputDir)' == ''">$(MSBuildProjectDirectory)\..\Cognex-VisionPro-AGI\VppDriver\bin\$(Platform)\$(Configuration)</VppDriverOutputDir>
+  </PropertyGroup>
+  <Target Name="CopyVppDriver" AfterTargets="Build">
+    <Warning Condition="!Exists('$(VppDriverOutputDir)\VppDriver.exe')" Text="Build Cognex-VisionPro-AGI/VppDriver first, or set VppDriverOutputDir. No MCP driver was copied." />
+    <ItemGroup Condition="Exists('$(VppDriverOutputDir)\VppDriver.exe')">
+      <_VppDriverBin Include="$(VppDriverOutputDir)\**\*.dll;$(VppDriverOutputDir)\VppDriver.exe;$(VppDriverOutputDir)\VppDriver.exe.config" />
     </ItemGroup>
-    <Copy SourceFiles="@(_VppDriverBin)" DestinationFolder="$(OutDir)driver" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="@(_VppDriverBin)" DestinationFiles="@(_VppDriverBin->'$(OutDir)driver\%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
   </Target>
 
 </Project>
