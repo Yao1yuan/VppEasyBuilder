@@ -22,6 +22,37 @@ namespace VppEasyBuilder
 class Program
 {
     static int checks;
+    static (string SessionId, string Text, string Events) RunAuthenticatedChat(string cli, string model, string? session, string prompt)
+    {
+        using (var p = new Process { StartInfo = KiroCli.StartInfo(cli, KiroCli.ChatArguments(model, session)) })
+        {
+            p.Start();
+            var output = p.StandardOutput.ReadToEndAsync();
+            var errors = p.StandardError.ReadToEndAsync();
+            using (var writer = new StreamWriter(p.StandardInput.BaseStream, new UTF8Encoding(false))) writer.WriteLine(prompt);
+            if (!p.WaitForExit(120000))
+            {
+                using (var killer = Process.Start(new ProcessStartInfo("taskkill", "/F /T /PID " + p.Id)
+                    { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true }))
+                    killer.WaitForExit(10000);
+                throw new TimeoutException("Authenticated Kiro turn timed out");
+            }
+            var reader = new KiroStreamReader();
+            string text = "";
+            reader.TextChanged += value => text = value;
+            reader.Log += Console.WriteLine;
+            string events = output.Result;
+            var envelopes = events.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries).Select(JObject.Parse).ToArray();
+            foreach (var envelope in envelopes) reader.Accept(envelope.ToString(Formatting.None));
+            Console.WriteLine("Kiro model=" + model + "; exit=" + p.ExitCode + "; text=" + text);
+            if (p.ExitCode != 0 || reader.Failed) Console.WriteLine(errors.Result);
+            Check(p.ExitCode == 0 && reader.Finished && !reader.Failed && reader.SessionId != null, "authenticated turn completes through production JSONL parser");
+            Check(!envelopes.Any(e => e["data"]?["update"]?["status"]?.ToString() == "failed"), "real tool calls report no failures");
+            Check(envelopes.SelectMany(e => e["data"]?["update"]?["configOptions"] as JArray ?? new JArray())
+                .Any(option => option["id"]?.ToString() == "model" && option["currentValue"]?.ToString() == model), "Kiro confirms requested model in session events");
+            return (reader.SessionId!, text, events);
+        }
+    }
     static void Check(bool ok, string name)
     {
         if (!ok) throw new Exception("FAIL: " + name);
@@ -74,7 +105,7 @@ class Program
             var agent = JObject.Parse(File.ReadAllText(config));
             Check(agent["mcpServers"]?[McpConfig.ServerName]?["command"]?.ToString() == @"C:\driver folder\VppDriver.exe", "MCP executable preserved");
             Check(!agent["tools"]!.Values<string>().Contains("shell") && agent.Value<bool>("includeMcpJson") == false, "agent tool isolation");
-            if (args.Length == 2 && args[0] == "--kiro")
+            if (args.Length >= 2 && args[0] == "--kiro")
             {
                 using (var validation = Process.Start(new ProcessStartInfo(args[1], "agent validate --path " + KiroCli.Quote(config))
                     { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true }))
@@ -84,6 +115,22 @@ class Program
                     if (!validation.WaitForExit(30000)) { validation.Kill(); throw new Exception("Agent validation timed out"); }
                     Console.WriteLine(output.Result + errorOutput.Result);
                     Check(validation.ExitCode == 0, "installed Kiro accepts generated agent config");
+                }
+                var liveModels = KiroCli.ListModelsAsync(args[1]).GetAwaiter().GetResult();
+                Check(liveModels.Count > 0, "real model list uses production parser");
+                if (args.Contains("--live"))
+                {
+                    Check(liveModels.Contains("claude-haiku-4.5") && liveModels.Contains("qwen3-coder-next"), "live test models are available");
+                    string driver = Path.GetFullPath(Path.Combine("bin", "x64", "Debug", "net48", "driver", "VppDriver.exe"));
+                    Check(File.Exists(driver), "bundled MCP driver exists for authenticated test");
+                    McpConfig.Write(config, driver);
+                    string marker = "VPP-" + Guid.NewGuid().ToString("N").Substring(0, 8);
+                    var first = RunAuthenticatedChat(args[1], "claude-haiku-4.5", null,
+                        "Read-only integration check. Remember the token " + marker + ". Call the vpp_list_tools MCP tool exactly once. Do not load, edit, or run any VPP file. Then reply with the token and a short summary of the tool result.");
+                    Check(first.Events.Contains("vpp_list_tools") && first.Events.Contains("tool_call"), "real model invokes VisionPro MCP tool");
+                    var resumed = RunAuthenticatedChat(args[1], "qwen3-coder-next", first.SessionId,
+                        "Without calling tools, reply with only the exact token I asked you to remember in my previous message.");
+                    Check(resumed.SessionId == first.SessionId && resumed.Text.Contains(marker), "different model resumes same session and preserves context");
                 }
             }
             string command = KiroCli.ChatArguments("model-b", "sess_123");

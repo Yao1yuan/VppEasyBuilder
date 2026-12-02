@@ -54,20 +54,37 @@ are disabled during a running request.
 dotnet run --project tests/KiroIntegration/KiroIntegration.csproj
 # Optional, after Kiro login:
 dotnet run --project tests/KiroIntegration/KiroIntegration.csproj -- --kiro D:/kiro/kiro-cli.exe
+# Opt-in inference: two small requests using existing account allowance:
+dotnet run --project tests/KiroIntegration/KiroIntegration.csproj -- --kiro D:/kiro/kiro-cli.exe --live
 python ../Cognex-VisionPro-AGI/VppDriver/smoke_mcp.py bin/x64/Debug/net48/driver/VppDriver.exe
 ```
 
 The regression harness covers argument escaping, settings migration, model
 selection, tool isolation, session IDs, text chunks, final responses and errors.
-With `--kiro`, it also validates the generated agent with the installed CLI.
+With `--kiro`, it also validates the generated agent and lists available models
+with the installed CLI, without inference. `--live` additionally tests a read-only
+MCP call followed by a different-model resume of the same session. It does not
+load, modify, or run a VPP project, or change billing/account settings.
 The MCP test checks initialization, notifications, tool discovery and ping without
 changing a VPP file.
 
-Development-machine limitations: Kiro reported `Not logged in`, so authenticated
-model discovery and a real model-driven VPP edit require login before final manual
-acceptance. The CLI's `agent validate` command also requires login and could not
-validate the agent on this machine. Desktop automation was denied access to EasyBuilder, so the settings
-window was compiled but not visually inspected through desktop automation.
+Authenticated validation: after Builder ID login, Kiro CLI 3.8.1 returned eight
+available models and accepted the generated agent with `agent validate`. Model
+discovery uses the CLI's actual `model_id` values. No API key, account upgrade,
+credit purchase, or billing setting change is needed by this integration.
+The final automatic-negotiation build passed all 30 opt-in checks: Haiku called
+`vpp_list_tools` successfully, then Qwen resumed the same session and returned the
+exact token from the previous turn. Actual session events confirmed both model
+selections. No VPP files were changed.
+
+Use the updated AGI driver: it returns JSON-RPC `-32601` for unknown protocol
+probes, allowing Kiro to negotiate the supported MCP version immediately. An older
+driver returning `result: null` to `server/discover` can cause Kiro startup to time
+out. The build copies the corrected driver from the sibling AGI branch.
+
+Desktop automation was denied access to EasyBuilder, so the settings window was
+compiled but not visually inspected through desktop automation. A model-driven
+VPP edit has not been tested against a user's project.
 
 References: [Kiro headless mode](https://kiro.dev/docs/cli/headless/),
 [CLI commands](https://kiro.dev/docs/reference/cli-commands/),
