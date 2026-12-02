@@ -82,9 +82,19 @@ probes, allowing Kiro to negotiate the supported MCP version immediately. An old
 driver returning `result: null` to `server/discover` can cause Kiro startup to time
 out. The build copies the corrected driver from the sibling AGI branch.
 
+VPP edit acceptance was also performed on a temporary copy of the bundled
+`test.vpp`: Kiro loaded the project, inspected the root schema, changed only the
+JobManager `Name`, and read the new value. A fresh driver process reloaded the
+copy twice and confirmed the changed name was saved. The original file's SHA-256
+was unchanged. This used one model request and did not run any vision jobs.
+
+That test exposed QuickBuild threads keeping the driver alive after EOF. The AGI
+driver now calls the documented JobManager/Job `Shutdown()` on exit and when
+replacing a project. Reload and EOF checks pass with the corrected build.
+
 Desktop automation was denied access to EasyBuilder, so the settings window was
-compiled but not visually inspected through desktop automation. A model-driven
-VPP edit has not been tested against a user's project.
+compiled but not visually inspected through desktop automation. Camera acquisition
+and production vision-job execution were not part of this acceptance test.
 
 References: [Kiro headless mode](https://kiro.dev/docs/cli/headless/),
 [CLI commands](https://kiro.dev/docs/reference/cli-commands/),
