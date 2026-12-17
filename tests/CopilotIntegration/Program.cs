@@ -157,6 +157,13 @@ class Program
             Console.Write(JsonConvert.SerializeObject(args.Skip(1)));
             return 0;
         }
+        if (args.FirstOrDefault() == "stdin-bytes")
+        {
+            using var raw = new MemoryStream();
+            Console.OpenStandardInput().CopyTo(raw);
+            Console.Write(BitConverter.ToString(raw.ToArray().Take(3).ToArray()));
+            return 0;
+        }
         try
         {
             CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo("en-US");
@@ -174,6 +181,14 @@ class Program
                 var actual = JArray.Parse(p.StandardOutput.ReadToEnd()).Values<string>().ToArray();
                 p.WaitForExit();
                 Check(actual.SequenceEqual(tricky), "Windows argument quoting round trip, including Unicode and shell metacharacters");
+            }
+            using (var p = new Process { StartInfo = CopilotCli.StartInfo(Process.GetCurrentProcess().MainModule.FileName, "stdin-bytes") })
+            {
+                p.Start();
+                using (var writer = new StreamWriter(p.StandardInput.BaseStream, new UTF8Encoding(false))) writer.Write("{}\n");
+                string first = p.StandardOutput.ReadToEnd();
+                p.WaitForExit();
+                Check(first == "7B-7D-0A", $"child stdin starts with the first JSON byte, no UTF-8 BOM (console code page {Console.InputEncoding.CodePage}, got {first})");
             }
             Check(CopilotCli.ParseModels(JObject.Parse("{models:{availableModels:[{modelId:'a'},{modelId:'a'},{modelId:'b'}]}}")).SequenceEqual(new[] {"a","b"}), "ACP catalog and deduplication");
             Check(CopilotCli.ParseModels(JObject.Parse("{configOptions:[{id:'model',options:[{value:'auto'}]}]}")).Single() == "auto", "ACP config options");
@@ -298,6 +313,17 @@ class Program
             return 0;
         }
         catch (Exception e) { Console.Error.WriteLine(e); return 1; }
-        finally { Directory.Delete(AppPaths.Workspace, true); }
+        finally { DeleteWorkspace(); }
+    }
+
+    // VisionPro may hold the driver's working directory briefly after the driver exits.
+    static void DeleteWorkspace()
+    {
+        for (int attempt = 1; ; attempt++)
+        {
+            try { Directory.Delete(AppPaths.Workspace, true); return; }
+            catch (IOException) when (attempt < 10) { System.Threading.Thread.Sleep(500); }
+            catch (IOException e) { Console.Error.WriteLine("Warning: test workspace not removed: " + e.Message); return; }
+        }
     }
 }

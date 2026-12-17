@@ -62,6 +62,7 @@ namespace VppEasyBuilder
         {
             var exe = ResolveExecutable(path) ?? throw new FileNotFoundException(
                 "GitHub Copilot CLI not found. Select copilot.exe in Model settings.");
+            PreventStdinPreamble();
             return new ProcessStartInfo(exe, arguments)
             {
                 WorkingDirectory = AppPaths.Workspace,
@@ -69,6 +70,19 @@ namespace VppEasyBuilder
                 RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
                 StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8
             };
+        }
+
+        // .NET Framework creates the child's stdin writer with Console.InputEncoding and flushes it
+        // immediately. Under a UTF-8 console (chcp 65001) that writes EF BB BF before the first
+        // JSON-RPC line, which the CLI and the driver reject. A BOM-free encoding avoids the preamble.
+        private static void PreventStdinPreamble()
+        {
+            try
+            {
+                if (Console.InputEncoding.GetPreamble().Length > 0 && Console.InputEncoding.CodePage == 65001)
+                    Console.InputEncoding = new UTF8Encoding(false);
+            }
+            catch (IOException) { } // No console attached (GUI start): the ANSI default has no preamble.
         }
 
         public static string ChatArguments(string model, string? sessionId)
