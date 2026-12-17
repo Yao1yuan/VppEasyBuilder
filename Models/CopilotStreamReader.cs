@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Linq;
 using System.Text;
 using Newtonsoft.Json.Linq;
 
@@ -9,9 +10,12 @@ namespace VppEasyBuilder
     /// <summary>GitHub Copilot CLI JSONL events for one prompt.</summary>
     public sealed class CopilotStreamReader
     {
-        private readonly StringBuilder _text = new StringBuilder();
+        // One entry per assistant message, in arrival order. Deltas and the final message share a
+        // messageId; an empty message (reasoning or tool request) may arrive while another
+        // message is still streaming, so text is never attributed by position alone.
+        private sealed class Message { public string? Id; public readonly StringBuilder Text = new(); public bool Closed; }
+        private readonly List<Message> _messages = new();
         private readonly Dictionary<string, (string Name, Stopwatch Timer)> _calls = new();
-        private int _messageStart;
         public bool DriverTimedOut { get; private set; }
         public string? SessionId { get; private set; }
         public bool Finished { get; private set; }
@@ -49,21 +53,22 @@ namespace VppEasyBuilder
                     }
                     break;
                 case "assistant.message_delta":
-                    _text.Append(data["deltaContent"]?.ToString());
-                    TextChanged?.Invoke(_text.ToString());
+                    Find(data["messageId"]?.ToString()).Text.Append(data["deltaContent"]?.ToString());
+                    TextChanged?.Invoke(Render());
                     break;
                 case "assistant.message":
-                    // This is the full message, not another delta. There can be several per turn.
-                    string? content = data["content"]?.ToString();
-                    if (!string.IsNullOrEmpty(content))
                     {
-                        _text.Length = _messageStart;
-                        _text.Append(content);
-                        TextChanged?.Invoke(_text.ToString());
+                        // The full message replaces its own deltas. There can be several per turn.
+                        var message = Find(data["messageId"]?.ToString());
+                        string? content = data["content"]?.ToString();
+                        if (!string.IsNullOrEmpty(content))
+                        {
+                            message.Text.Clear().Append(content);
+                            TextChanged?.Invoke(Render());
+                        }
+                        message.Closed = true;
+                        break;
                     }
-                    if (_text.Length > _messageStart) _text.AppendLine();
-                    _messageStart = _text.Length;
-                    break;
                 case "tool.execution_start":
                     string? id = data["toolCallId"]?.ToString();
                     string name = data["toolName"]?.ToString() ?? "Unknown tool";
@@ -85,6 +90,22 @@ namespace VppEasyBuilder
                     break;
             }
         }
+
+        private Message Find(string? id)
+        {
+            var message = string.IsNullOrEmpty(id)
+                ? _messages.LastOrDefault(m => m.Id == null && !m.Closed)
+                : _messages.FirstOrDefault(m => m.Id == id);
+            if (message == null)
+            {
+                message = new Message { Id = string.IsNullOrEmpty(id) ? null : id };
+                _messages.Add(message);
+            }
+            return message;
+        }
+
+        private string Render() => string.Join(Environment.NewLine,
+            _messages.Where(m => m.Text.Length > 0).Select(m => m.Text.ToString()));
 
         private void CompleteCall(JObject data)
         {

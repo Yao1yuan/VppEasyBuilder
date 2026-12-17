@@ -94,7 +94,9 @@ class Program
             var envelopes = events.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)
                 .Where(l => l.StartsWith("{")).Select(JObject.Parse).ToArray();
             Check(!envelopes.Any(e => (string?)e["type"] == "tool.execution_complete" && (bool?)e["data"]?["success"] != true), "tool calls report no failures");
-            Check(envelopes.Any(e => (string?)e["type"] == "assistant.message" && (string?)e["data"]?["model"] == model), "Copilot confirms requested model");
+            string? actual = envelopes.Where(e => (string?)e["type"] == "assistant.message").Select(e => (string?)e["data"]?["model"]).LastOrDefault(m => m != null);
+            if (model == "auto") Console.WriteLine("Copilot auto selected model: " + (actual ?? "(not reported)"));
+            else Check(actual == model, "Copilot confirms requested model");
             return (reader.SessionId!, text, events);
         }
     }
@@ -249,7 +251,13 @@ class Program
                 Check(liveModels.Count > 0, "real model list uses production parser");
                 if (args.Contains("--live"))
                 {
-                    string[] models = liveModels.Where(m => m != "auto").Take(2).ToArray();
+                    // --models a,b picks the models (e.g. ones the account has quota for). Otherwise use
+                    // the first two named models; an account that only offers "auto" resumes with auto.
+                    int pick = Array.IndexOf(args, "--models");
+                    string[] models = pick >= 0 && pick + 1 < args.Length
+                        ? args[pick + 1].Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries)
+                        : liveModels.Where(m => m != "auto").Take(2).DefaultIfEmpty("auto").ToArray();
+                    Check(models.All(liveModels.Contains), "requested models are offered by this account");
                     string driver = Path.GetFullPath(Path.Combine("bin", "x64", "Debug", "net48", "driver", "VppDriver.exe"));
                     Check(File.Exists(driver), "bundled MCP driver exists for authenticated test");
                     McpConfig.Write(config, driver, testProject, proposal);
@@ -265,7 +273,8 @@ class Program
                     Check(first.Events.Split('\n').Any(line => line.Contains("tool.execution_start") && line.Contains("vpp_list_tools")), "real model invokes VisionPro MCP tool");
                     var resumed = RunAuthenticatedChat(cli, models.Last(), first.SessionId,
                         "Without calling tools, reply with only the exact token I asked you to remember in my previous message.");
-                    Check(resumed.SessionId == first.SessionId && resumed.Text.Contains(marker), "different model resumes same session and preserves context");
+                    Check(resumed.SessionId == first.SessionId && resumed.Text.Contains(marker),
+                        models.Length > 1 ? "different model resumes same session and preserves context" : "resumed session preserves context");
                 }
             }
             string command = CopilotCli.ChatArguments("model-b", "sess_123");
@@ -285,6 +294,18 @@ class Program
             reader.Accept("{type:'assistant.message',data:{content:'完成'}}");
             reader.Accept("{type:'result',sessionId:'sess_123',exitCode:0}");
             Check(reader.Finished && !reader.Failed && text == "你好世界" + Environment.NewLine + "完成", "full messages without duplicate deltas");
+            // Recorded order from gpt-6-luna: the answer streams under one ID, an empty reasoning-only
+            // message with another ID closes in between, then the full answer arrives.
+            var interleaved = new CopilotStreamReader();
+            string shown = "";
+            interleaved.TextChanged += s => shown = s;
+            interleaved.Accept("{type:'assistant.message_start',data:{messageId:'answer',phase:'final_answer'}}");
+            interleaved.Accept("{type:'assistant.message_delta',data:{messageId:'answer',deltaContent:'Use '}}");
+            interleaved.Accept("{type:'assistant.message_delta',data:{messageId:'answer',deltaContent:'Results'}}");
+            interleaved.Accept("{type:'assistant.message',data:{messageId:'reasoning',content:''}}");
+            interleaved.Accept("{type:'assistant.message',data:{messageId:'answer',content:'Use Results.'}}");
+            interleaved.Accept("{type:'result',exitCode:0}");
+            Check(shown == "Use Results.", "an interleaved empty message does not duplicate the answer");
             var error = new CopilotStreamReader();
             error.Accept("{type:'session.error',data:{message:'Not logged in'}}");
             error.Accept("{type:'result',exitCode:0}");
