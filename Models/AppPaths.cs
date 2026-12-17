@@ -22,20 +22,18 @@ namespace VppEasyBuilder
         public static string DataRoot =>
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), ProductName);
 
-        /// <summary>Kiro CLI runs with this as its working directory.</summary>
+        /// <summary>GitHub Copilot CLI runs with this as its working directory.</summary>
         public static string Workspace => Path.Combine(DataRoot, "workspace");
 
         /// <summary>
-        /// Record PNG exports. Must live under the Kiro working directory (Workspace) so the non-interactive
-        /// Kiro CLI session can Read them without an impossible permission prompt.
+        /// Keep PNGs inside the workspace so the non-interactive CLI can view them.
         /// </summary>
         public static string Exports => Path.Combine(Workspace, ".vpp_exports");
 
         public static string ConfigDir => Path.Combine(DataRoot, "config");
         public static string SettingsFile => Path.Combine(ConfigDir, "settings.json");
 
-        /// <summary>Generated MCP server registration embedded in the generated Kiro agent.</summary>
-        public static string McpConfigFile => Path.Combine(Workspace, ".kiro", "agents", McpConfig.AgentName + ".json");
+        public static string McpConfigFile => Path.Combine(Workspace, "vpp-mcp.json");
 
         /// <summary>
         /// Resolves the MCP driver executable. Honors an explicit override first, then probes the
@@ -56,8 +54,7 @@ namespace VppEasyBuilder
         }
 
         /// <summary>
-        /// Bundled system-prompt skill shipped next to the app (assets\skills\...). Returns null if
-        /// absent so the caller can degrade gracefully instead of failing.
+        /// Bundled VisionPro agent profile shipped next to the app.
         /// </summary>
         public static string? SkillFile
         {

@@ -20,6 +20,7 @@ using Cognex.VisionPro.ToolBlock;
 using Cognex.VisionPro.ToolGroup;
 using Cognex.VisionPro.QuickBuild;
 using Newtonsoft.Json.Linq;
+using static VppEasyBuilder.UiText;
 
 namespace VppEasyBuilder
 {
@@ -27,7 +28,7 @@ namespace VppEasyBuilder
     {
         private object _vppRoot;
         private System.Windows.Forms.Control _vppEditor;
-        private string _vppFilePath = "test.vpp";
+        private string _vppFilePath = Path.GetFullPath("test.vpp");
         private FileSystemWatcher _vppWatcher;
         private System.Windows.Threading.DispatcherTimer _watcherDebounce;
         private Process _aiProcess;
@@ -37,7 +38,6 @@ namespace VppEasyBuilder
         private RecordImageRenderer _renderer;
 
         private AppSettings _settings = AppSettings.Load();
-        private KiroStreamReader _kiroStream = new KiroStreamReader();
         private Run? _streamingText;
         private volatile bool _stopRequested;
         private bool _closeAfterStop;
@@ -53,11 +53,11 @@ namespace VppEasyBuilder
             BtnResetSession.Click += BtnResetSession_Click;
             BtnOpenVpp.Click += BtnOpenVpp_Click;
             BtnSettings.Click += BtnSettings_Click;
+            BtnReview.Click += Review_Click;
+            BtnUndo.Click += Undo_Click;
+            BtnDiscard.Click += (s, e) => DiscardReview();
 
-            // Record Browser
-            // Refresh = re-scan; run only if nothing is found (running an acquisition-mode job with
-            // no camera would wipe the image the .vpp shipped with — see RefreshSmart).
-            BtnRefreshRecords.Click += (s, e) => RefreshSmart(allowRun: true);
+            BtnRefreshRecords.Click += (s, e) => RefreshRecords();
             BtnPreview.Click += BtnPreview_Click;
             BtnSendImage.Click += BtnSendImage_Click;
             CmbRecords.SelectionChanged += (s, e) => { if (PopupPreview.IsOpen) RenderPreview(); };
@@ -77,6 +77,7 @@ namespace VppEasyBuilder
             Loaded += OnWindowLoaded;
             Closing += (s, e) =>
             {
+                if (_preparing) { e.Cancel = true; _closeAfterStop = true; return; }
                 if (!_isWaitingForResponse) return;
                 e.Cancel = true; // Keep the dispatcher alive until output callbacks have drained.
                 _closeAfterStop = true;
@@ -98,19 +99,20 @@ namespace VppEasyBuilder
             _startupInitDone = true;
 
             BtnGenerateRun.IsEnabled = false;
-            TxtRecordCount.Text = "loading VisionPro…";
+            TxtRecordCount.Text = Pick("Loading VisionPro…", "VisionPro wird geladen…");
             try
             {
                 await Task.Run(() => EnsureCognexEditorsLoaded());
+                foreach (string msg in CognexAssemblyResolver.Diagnose()) LogToUI(msg);
                 // Back on the UI thread: warm the Cognex display COM subsystem before the first
                 // editor is shown, so its grey-colormap init doesn't fail cold on first launch.
                 CognexDisplayPrewarmer.Prewarm(LogToUI);
-                LoadVppFile();
+                LoadVppFile(allowCreate: true);
                 SetupFileWatcher();
             }
             catch (Exception ex)
             {
-                LogToUI($"[Error] Startup initialization failed: {ex.Message}");
+                LogToUI("[Error] " + Pick("Startup failed: ", "Start fehlgeschlagen: ") + ex.Message);
             }
             finally
             {
@@ -153,7 +155,7 @@ namespace VppEasyBuilder
         }
 
         /// <summary>
-        /// (Re)generates the workspace Kiro agent with its embedded MCP driver. The absolute
+        /// (Re)generates the workspace Copilot profile and MCP registration. The absolute
         /// driver path is machine-specific, so this runs at startup and after any settings change.
         /// </summary>
         private bool EnsureMcpConfig()
@@ -161,23 +163,24 @@ namespace VppEasyBuilder
             string? driver = AppPaths.ResolveDriverExe(_settings.DriverPath);
             if (driver == null)
             {
-                LogToUI("[System Error] VppDriver.exe not found. Set its path in ⚙ Model, " +
-                        "or place it in the install 'driver' folder.");
+                LogToUI("[System Error] " + Pick("Select VppDriver.exe under Model.", "Wählen Sie VppDriver.exe unter Modell aus."));
                 return false;
             }
-            try { McpConfig.Write(AppPaths.McpConfigFile, driver); return true; }
-            catch (Exception ex) { LogToUI($"[System Error] Failed to write MCP config: {ex.Message}"); return false; }
+            try
+            {
+                _proposalFile = Path.Combine(AppPaths.Workspace, $"proposal-{Guid.NewGuid():N}.json");
+                McpConfig.Write(AppPaths.McpConfigFile, driver, _vppFilePath, _proposalFile);
+                return true;
+            }
+            catch (Exception ex) { LogToUI($"[System Error] MCP: {ex.Message}"); return false; }
         }
 
         /// <summary>Surfaces missing prerequisites as friendly chat messages instead of cryptic failures.</summary>
         private void Preflight()
         {
             if (_settings.LoadWarning != null) LogToUI("[System] " + _settings.LoadWarning);
-            if (KiroCli.ResolveExecutable(_settings.KiroPath) == null)
-                LogToUI("[System] Kiro CLI not found. Open Model settings and select kiro-cli.exe.");
-            if (AppPaths.SkillFile == null)
-                LogToUI("[System] Expert skill file not bundled (assets\\skills\\...); the AI will run " +
-                        "without the VisionPro system prompt.");
+            if (CopilotCli.ResolveExecutable(_settings.CopilotPath) == null)
+                LogToUI("[System] " + Pick("Select copilot.exe under Model.", "Wählen Sie copilot.exe unter Modell aus."));
         }
 
         private void BtnSettings_Click(object sender, RoutedEventArgs e)
@@ -188,14 +191,15 @@ namespace VppEasyBuilder
             {
                 var previous = _settings;
                 _settings = AppSettings.Load();
-                if (previous.DriverPath != _settings.DriverPath || previous.KiroPath != _settings.KiroPath
+                if (previous.DriverPath != _settings.DriverPath || previous.CopilotPath != _settings.CopilotPath
                     || (!string.IsNullOrEmpty(previous.Model) && string.IsNullOrEmpty(_settings.Model)))
                 {
                     _sessionId = null;
-                    LogToUI("[System] Session reset for the new CLI, driver or default model.");
+                    DiscardReview();
+                    LogToUI("[System] " + Pick("Session reset after settings change.", "Sitzung nach Änderung der Einstellungen zurückgesetzt."));
                 }
                 EnsureMcpConfig();
-                LogToUI("[System] Kiro model: " + (string.IsNullOrEmpty(_settings.Model) ? "CLI default" : _settings.Model));
+                LogToUI("[System] " + Pick("Model: ", "Modell: ") + (string.IsNullOrEmpty(_settings.Model) ? Pick("CLI default", "CLI-Standard") : _settings.Model));
             }
         }
 
@@ -222,29 +226,37 @@ namespace VppEasyBuilder
 
         private void BtnResetSession_Click(object sender, RoutedEventArgs e)
         {
+            DiscardReview();
             _sessionId = null;
-            LogToUI("[System] Session reset. Next request starts a new conversation.");
+            LogToUI("[System] " + Pick("Session reset.", "Sitzung zurückgesetzt."));
         }
 
         private void BtnOpenVpp_Click(object sender, RoutedEventArgs e)
         {
             OpenFileDialog dlg = new OpenFileDialog
             {
-                Filter = "VisionPro VPP (*.vpp)|*.vpp|All files (*.*)|*.*",
-                Title = "Open VPP File"
+                Filter = "VisionPro VPP (*.vpp)|*.vpp",
+                Title = UiText.Open
             };
             if (dlg.ShowDialog() != true) return;
+            if (_editorDirty && MessageBox.Show(this, Pick(
+                "Discard unsaved editor changes and open the selected project?",
+                "Ungespeicherte Änderungen verwerfen und das gewählte Projekt öffnen?"),
+                UiText.Open, MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes) return;
 
+            string previous = _vppFilePath;
             _vppFilePath = dlg.FileName;
-            LogToUI($"[System] Selected VPP: {_vppFilePath}");
-
+            if (!LoadVppFile()) { _vppFilePath = previous; return; }
+            DiscardReview();
+            _undo = null;
+            BtnUndo.IsEnabled = false;
+            _watcherDebounce?.Stop();
             try { _vppWatcher?.Dispose(); } catch { }
-            LoadVppFile();
             SetupFileWatcher();
             UpdateCurrentVppLabel();
 
             _sessionId = null;
-            LogToUI("[System] Session reset for new VPP context.");
+            LogToUI("[System] " + Pick("Opened: ", "Geöffnet: ") + _vppFilePath);
         }
 
         private void UpdateCurrentVppLabel()
@@ -252,102 +264,58 @@ namespace VppEasyBuilder
             Application.Current.Dispatcher.Invoke(() =>
             {
                 TxtCurrentVpp.Text = string.IsNullOrEmpty(_vppFilePath)
-                    ? "No VPP loaded"
-                    : $"Current: {_vppFilePath}";
+                    ? Pick("No VPP loaded", "Kein VPP geladen")
+                    : _vppFilePath;
                 TxtCurrentVpp.ToolTip = _vppFilePath;
             });
         }
 
-        /// <param name="autoRun">
-        /// When true, the freshly loaded pipeline is executed once so its run-record images exist.
-        /// Image records come from <c>CreateLastRunRecord()</c> — live, in-memory run state, NOT data
-        /// stored in the .vpp. A file loaded from disk has never been run in this process, so without
-        /// this it would show "no records" (and switching back to a previously-viewed VPP would too,
-        /// because the earlier run results belonged to a now-discarded object instance).
-        /// The MCP-driven watcher reload passes false: it trusts the run state the AI just produced.
-        /// </param>
-        private void LoadVppFile(bool autoRun = true)
+        private bool LoadVppFile(bool allowCreate = false)
         {
             try
             {
-                object loaded = null;
-                if (File.Exists(_vppFilePath))
-                {
-                    loaded = CogSerializer.LoadObjectFromFile(_vppFilePath);
-                }
-
-                if (loaded == null)
+                object loaded;
+                string revision;
+                if (allowCreate && !File.Exists(_vppFilePath))
                 {
                     var mgr = new CogJobManager();
-                    var job = new CogJob();
-                    mgr.JobAdd(job);
+                    mgr.JobAdd(new CogJob());
+                    using (var stream = new FileStream(_vppFilePath, FileMode.CreateNew, FileAccess.Write))
+                        CogSerializer.SaveObjectToStream(mgr, stream);
                     loaded = mgr;
-                    CogSerializer.SaveObjectToFile(loaded, _vppFilePath);
+                    revision = ReviewedBlob.Fingerprint(_vppFilePath);
+                }
+                else
+                {
+                    using var stream = File.OpenRead(_vppFilePath);
+                    revision = ReviewedBlob.Fingerprint(_vppFilePath);
+                    loaded = CogSerializer.LoadObjectFromStream(stream) ?? throw new InvalidDataException("Empty VPP");
                 }
 
+                var previous = _vppRoot;
+                UntrackEditor();
                 _vppRoot = loaded;
-                _records = new List<CogRecordImage>();
-
-                Application.Current.Dispatcher.Invoke(() =>
-                {
-                    // Collect images BEFORE attaching the editor: binding a CogJobManagerEdit to the
-                    // manager re-initializes the job's acquisition and clears the image the .vpp
-                    // shipped with (the driver, which has no editor, keeps it). We capture the
-                    // ICogImage references while the freshly-deserialized graph is still pristine.
-                    RefreshSmart(allowRun: autoRun);
-                    UpdateDisplay();
-                });
-            }
-            catch (Exception ex)
-            {
-                LogToUI($"[Error Loading VPP] {ex.Message}");
-            }
-        }
-
-        /// <summary>
-        /// Collect images first, and only run the pipeline if that found nothing. Order matters:
-        /// for an acquisition-mode job (image-database/camera source) calling Run() begins a cycle
-        /// that CLEARS the current input image before trying to acquire — and if acquisition fails
-        /// (no camera/AcqFifo on this machine) it wipes the image the .vpp shipped with. So we never
-        /// run when there's already an image to show; we only run as a fallback for pipelines that
-        /// genuinely need a run to produce one.
-        /// </summary>
-        private void RefreshSmart(bool allowRun)
-        {
-            RefreshRecords();
-            if (allowRun && _records.Count == 0)
-            {
-                TryRunRoot();
+                _loadedRevision = revision;
+                // Capture stored images before attaching the acquisition editor.
+                // Loading or refreshing a file must never start a new acquisition.
                 RefreshRecords();
-            }
-        }
-
-        /// <summary>Best-effort run of the root object, mirroring the driver's run semantics.</summary>
-        private void TryRunRoot()
-        {
-            if (_vppRoot == null) return;
-            try
-            {
-                switch (_vppRoot)
-                {
-                    case CogJobManager mgr: mgr.Run(); break;
-                    case CogJob job: job.Run(); break;
-                    case ICogTool tool: tool.Run(); break;
-                }
+                UpdateDisplay();
+                TrackEditor();
+                ReleaseProject(previous);
+                return true;
             }
             catch (Exception ex)
             {
-                LogToUI($"[System] Pipeline not auto-run ({ex.Message}). Configure an image source, then click 🔄 Refresh.");
+                LogToUI("[Error] " + Pick("Cannot load VPP: ", "VPP konnte nicht geladen werden: ") + ex.Message);
+                return false;
             }
         }
 
         private void EnsureCognexEditorsLoaded()
         {
-            string[] candidateDirs =
-            {
-                @"C:\Program Files\Cognex\VisionPro\ReferencedAssemblies",
-                @"C:\Program Files\Cognex\VisionPro\bin",
-            };
+            // Install location is detected (VPRO_ROOT / registry / Program Files), not hard-coded,
+            // so other machines with a different install path work too.
+            var candidateDirs = CognexAssemblyResolver.AssemblyDirs;
 
             // Preload EVERY Cognex.VisionPro.* assembly BEFORE any .vpp is deserialized. This is
             // critical, not cosmetic: CogSerializer silently DROPS any tool whose defining assembly
@@ -359,7 +327,7 @@ namespace VppEasyBuilder
             var existingDirs = candidateDirs.Where(Directory.Exists).ToList();
             if (existingDirs.Count == 0)
             {
-                LogToUI("[Warning] Cognex assembly folders not found — VPP tools may fail to load.");
+                LogToUI("[Warning] " + Pick("Cognex assemblies not found. Some tools may be missing.", "Cognex-Assemblys nicht gefunden. Möglicherweise fehlen Werkzeuge."));
                 return;
             }
 
@@ -378,14 +346,21 @@ namespace VppEasyBuilder
                     if (loaded.Contains(baseName)) continue;
                     try
                     {
-                        Assembly.LoadFrom(full);
+                        // Load by identity first so the assembly binds in the default Load context
+                        // (resolving to the copy-local file in the app dir when present). A bare
+                        // LoadFrom of the Program Files copy puts a second instance of the same
+                        // assembly in the LoadFrom context, giving two distinct CogJobManager types
+                        // ("CogJobManager cannot be converted to CogJobManager") when the editor's
+                        // Subject is assigned. Fall back to LoadFrom only if identity binding fails.
+                        try { Assembly.Load(AssemblyName.GetAssemblyName(full)); }
+                        catch (FileNotFoundException) { Assembly.LoadFrom(full); }
                         loaded.Add(baseName);
                         count++;
                     }
                     catch { /* some assemblies can't load standalone (native deps); skip — not all are needed */ }
                 }
             }
-            if (count > 0) LogToUI($"[System] Preloaded {count} Cognex assemblies for full VPP type resolution.");
+            if (count > 0) LogToUI("[System] " + Pick($"Loaded {count} Cognex assemblies.", $"{count} Cognex-Assemblys geladen."));
         }
 
         private void UpdateDisplay()
@@ -441,7 +416,7 @@ namespace VppEasyBuilder
                 if (_vppEditor != null && _vppEditor.GetType() == editorType && subjectProp != null)
                 {
                     subjectProp.SetValue(_vppEditor, _vppRoot);
-                    LogToUI($"[System] Rebound {_vppRoot.GetType().Name} in existing {editorType.Name}.");
+                    LogToUI($"[System] {Pick("Reloaded", "Neu geladen")}: {_vppRoot.GetType().Name} · {editorType.Name}");
                     return;
                 }
 
@@ -454,7 +429,7 @@ namespace VppEasyBuilder
                 _vppEditor = editor;
                 HostDisplay.Child = editor;
                 try { old?.Dispose(); } catch { }
-                LogToUI($"[System] Loaded {_vppRoot.GetType().Name} into {editorType.Name}.");
+                LogToUI($"[System] {Pick("Loaded", "Geladen")}: {_vppRoot.GetType().Name} · {editorType.Name}");
             }
             catch (Exception ex)
             {
@@ -479,7 +454,7 @@ namespace VppEasyBuilder
             {
                 Path = watchDir,
                 Filter = Path.GetFileName(_vppFilePath),
-                NotifyFilter = NotifyFilters.LastWrite
+                NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.FileName
             };
 
             _watcherDebounce = new System.Windows.Threading.DispatcherTimer
@@ -489,22 +464,36 @@ namespace VppEasyBuilder
             _watcherDebounce.Tick += (s, e) =>
             {
                 _watcherDebounce.Stop();
-                LogToUI($"[System] VPP file updated by MCP Server. Reloading UI...");
-                // autoRun: true — a from-disk reload is ALWAYS a fresh object instance whose run
-                // state is empty (the AI's prior run belonged to a now-discarded instance), so we
-                // must re-run to produce record images. RefreshSmart only runs when the static
-                // image scan found nothing, so this won't clobber an image the .vpp shipped with.
-                LoadVppFile(autoRun: true);
+                if (_preparing) { _watcherDebounce.Start(); return; }
+                try
+                {
+                    if (ReviewedBlob.Fingerprint(_vppFilePath) == _loadedRevision) return;
+                    EnsureEditorClean();
+                    if (!LoadVppFile()) return;
+                    DiscardReview();
+                    _undo = null;
+                    BtnUndo.IsEnabled = false;
+                    _sessionId = null;
+                    LogToUI("[System] " + Pick("Reloaded an external change.", "Externe Änderung neu geladen."));
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+                {
+                    LogToUI($"[Warning] {ex.Message}");
+                }
             };
 
-            _vppWatcher.Changed += (s, e) =>
+            void Changed(object sender, FileSystemEventArgs args)
             {
-                Application.Current.Dispatcher.Invoke(() =>
+                Dispatcher.BeginInvoke(new Action(() =>
                 {
+                    if (sender != _vppWatcher) return;
                     _watcherDebounce.Stop();
                     _watcherDebounce.Start();
-                });
-            };
+                }));
+            }
+            _vppWatcher.Changed += Changed;
+            _vppWatcher.Created += Changed;
+            _vppWatcher.Renamed += Changed;
             _vppWatcher.EnableRaisingEvents = true;
         }
 
@@ -519,9 +508,9 @@ namespace VppEasyBuilder
             string userText = TxtAiRequirement.Text.Trim();
             if (string.IsNullOrEmpty(userText)) return;
 
-            if (KiroCli.ResolveExecutable(_settings.KiroPath) == null || AppPaths.ResolveDriverExe(_settings.DriverPath) == null)
+            if (CopilotCli.ResolveExecutable(_settings.CopilotPath) == null || AppPaths.ResolveDriverExe(_settings.DriverPath) == null)
             {
-                LogToUI("[System Error] Configure Kiro CLI and VppDriver in Model settings first.");
+                LogToUI("[System Error] " + Pick("Configure Copilot CLI and VppDriver under Model.", "Konfigurieren Sie Copilot CLI und VppDriver unter Modell."));
                 return;
             }
             if (!EnsureMcpConfig()) return;
@@ -530,31 +519,34 @@ namespace VppEasyBuilder
             BtnSettings.IsEnabled = false;
             BtnResetSession.IsEnabled = false;
             BtnOpenVpp.IsEnabled = false;
+            ReviewPanel.IsEnabled = false;
+            BtnUndo.IsEnabled = false;
             _isWaitingForResponse = true;
-            BtnGenerateRun.Content = "⏹ Stop";
-            TxtStatus.Text = "Thinking…";
+            BtnGenerateRun.Content = Pick("Stop", "Stopp");
+            TxtStatus.Text = Pick("Thinking…", "Bearbeitung…");
             TxtStatus.Foreground = ColorAccent;
             DotStatus.Fill = ColorAccent;
 
             LogToUI($"[User] {userText}");
             TxtAiRequirement.Clear();
 
-            await Task.Run(() => RunKiroCommand(userText));
+            await Task.Run(() => RunCopilotCommand(userText));
         }
 
-        private void RunKiroCommand(string prompt)
+        private void RunCopilotCommand(string prompt)
         {
             System.Windows.Threading.DispatcherTimer? timer = null;
             Process? process = null;
+            string proposalFile = _proposalFile;
             try
             {
                 process = new Process
                 {
-                    StartInfo = KiroCli.StartInfo(_settings.KiroPath, KiroCli.ChatArguments(_settings.Model, _sessionId))
+                    StartInfo = CopilotCli.StartInfo(_settings.CopilotPath, CopilotCli.ChatArguments(_settings.Model, _sessionId))
                 };
-                _kiroStream = new KiroStreamReader();
-                _kiroStream.Log += LogToUI;
-                _kiroStream.TextChanged += text => Application.Current.Dispatcher.Invoke(() =>
+                var stream = new CopilotStreamReader();
+                stream.Log += LogToUI;
+                stream.TextChanged += text => Application.Current.Dispatcher.Invoke(() =>
                 {
                     if (_streamingText == null)
                     {
@@ -570,8 +562,8 @@ namespace VppEasyBuilder
                 process.OutputDataReceived += (s, ev) =>
                 {
                     if (string.IsNullOrEmpty(ev.Data)) return;
-                    _kiroStream.Accept(ev.Data);
-                    if (_kiroStream.SessionId != null) _sessionId = _kiroStream.SessionId;
+                    stream.Accept(ev.Data);
+                    if (stream.SessionId != null) _sessionId = stream.SessionId;
                 };
                 process.ErrorDataReceived += (s, ev) =>
                 {
@@ -604,7 +596,8 @@ namespace VppEasyBuilder
                 if (!string.IsNullOrEmpty(_vppFilePath) && File.Exists(_vppFilePath))
                 {
                     string absVppPath = Path.GetFullPath(_vppFilePath);
-                    fullPrompt = $"[Context] Current VPP file: {absVppPath}\n\n[User request] {prompt}";
+                    string note = _editorDirty ? "\nEditor changes are unsaved. Inspect the saved file only; do not propose a change." : "";
+                    fullPrompt = $"[Context] Current VPP file: {absVppPath}{note}\n\n[User request] {prompt}";
                 }
 
                 using (var sw = new StreamWriter(process.StandardInput.BaseStream, new UTF8Encoding(false)))
@@ -615,17 +608,25 @@ namespace VppEasyBuilder
                 process.WaitForExit();
                 stopwatch.Stop();
                 Application.Current.Dispatcher.Invoke(() => timer.Stop());
-                if (_stopRequested) LogToUI("[System] Stopped.");
-                else if (process.ExitCode != 0 || _kiroStream.Failed)
-                    LogToUI($"[System Error] Kiro exited with code {process.ExitCode}. Check the error above; if not logged in, run kiro-cli login.");
-                else if (!_kiroStream.Finished)
-                    LogToUI("[System Error] Kiro ended without a completion event.");
-                else LogToUI($"[System] Done in {stopwatch.Elapsed.TotalSeconds:F1}s");
+                if (_stopRequested) LogToUI("[System] " + Pick("Stopped.", "Gestoppt."));
+                else if (process.ExitCode != 0 || stream.Failed)
+                    LogToUI("[System Error] " + Pick("Copilot request failed", "Copilot-Anfrage fehlgeschlagen") + $" ({process.ExitCode}).");
+                else if (!stream.Finished)
+                    LogToUI("[System Error] " + Pick("Missing completion event.", "Abschlussmeldung fehlt."));
+                else
+                {
+                    if (File.Exists(proposalFile))
+                    {
+                        var proposal = JObject.Parse(File.ReadAllText(proposalFile));
+                        Dispatcher.Invoke(() => ReceiveProposal(proposal));
+                    }
+                    LogToUI("[System] " + Pick("Done in ", "Fertig nach ") + $"{stopwatch.Elapsed.TotalSeconds:F1} s");
+                }
             }
             catch (Exception ex)
             {
                 LogToUI($"[System Error] {ex.Message}");
-                // Disposing Process alone does not stop Kiro or its MCP child.
+                // Disposing Process alone does not stop Copilot or its MCP child.
                 if (_aiProcess != null)
                 {
                     StopAiProcess();
@@ -636,12 +637,16 @@ namespace VppEasyBuilder
             {
                 _aiProcess = null;
                 process?.Dispose();
+                try { File.Delete(proposalFile); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { LogToUI($"[Warning] {ex.Message}"); }
                 Application.Current.Dispatcher.Invoke(() =>
                 {
                     timer?.Stop();
                     BtnSettings.IsEnabled = true;
                     BtnResetSession.IsEnabled = true;
                     BtnOpenVpp.IsEnabled = true;
+                    ReviewPanel.IsEnabled = true;
+                    BtnUndo.IsEnabled = _undo != null && _review == null;
                 });
                 UnlockGenerateButton();
                 Application.Current.Dispatcher.Invoke(() => { if (_closeAfterStop) Close(); });
@@ -692,8 +697,8 @@ namespace VppEasyBuilder
             Application.Current.Dispatcher.Invoke(() =>
             {
                 BtnGenerateRun.IsEnabled = true;
-                BtnGenerateRun.Content = "Send  🚀";
-                TxtStatus.Text = "Ready";
+                BtnGenerateRun.Content = UiText.Send;
+                TxtStatus.Text = UiText.Ready;
                 TxtStatus.Foreground = ColorOk;
                 DotStatus.Fill = ColorOk;
             });
@@ -813,7 +818,7 @@ namespace VppEasyBuilder
                 case "System":
                     para.Inlines.Add(new Run(body) { Foreground = ColorSystem, FontStyle = FontStyles.Italic, FontSize = 11 });
                     break;
-                case "Kiro Error":
+                case "Copilot Error":
                 case "System Error":
                 case "Error":
                     para.Inlines.Add(new Run("✗ " + tag + ": ") { Foreground = ColorError, FontWeight = FontWeights.Bold });
@@ -849,6 +854,12 @@ namespace VppEasyBuilder
                 LogToUI($"[Warning] Record scan failed: {ex.Message}");
             }
 
+            ShowRecords(_records);
+        }
+
+        private void ShowRecords(List<CogRecordImage> records)
+        {
+            _records = records;
             CmbRecords.ItemsSource = null;
             CmbRecords.ItemsSource = _records;
             CmbRecords.DisplayMemberPath = nameof(CogRecordImage.Display);
@@ -856,11 +867,11 @@ namespace VppEasyBuilder
             if (_records.Count > 0)
             {
                 CmbRecords.SelectedIndex = 0;
-                TxtRecordCount.Text = $"{_records.Count} image record(s)";
+                TxtRecordCount.Text = $"{_records.Count} " + Pick("images", "Bilder");
             }
             else
             {
-                TxtRecordCount.Text = "no image records";
+                TxtRecordCount.Text = Pick("No images", "Keine Bilder");
                 PopupPreview.IsOpen = false;
             }
 
@@ -880,10 +891,10 @@ namespace VppEasyBuilder
         private void RenderPreview()
         {
             var sel = CmbRecords.SelectedItem as CogRecordImage;
-            if (sel?.Record == null)
+            if (sel?.Image == null)
             {
                 ImgPreview.Source = null;
-                TxtPreviewPath.Text = "(no selection)";
+                TxtPreviewPath.Text = Pick("No selection", "Keine Auswahl");
                 return;
             }
 
@@ -894,17 +905,17 @@ namespace VppEasyBuilder
                     if (bmp == null)
                     {
                         ImgPreview.Source = null;
-                        TxtPreviewPath.Text = $"{sel.Path}  (no image)";
+                        TxtPreviewPath.Text = $"{sel.Path}  " + Pick("(no image)", "(kein Bild)");
                         return;
                     }
                     ImgPreview.Source = ToBitmapImage(bmp);
-                    TxtPreviewPath.Text = annotated ? $"{sel.Path}  [with graphics]" : $"{sel.Path}  [raw image]";
+                    TxtPreviewPath.Text = sel.Path + "  " + (annotated ? Pick("[with graphics]", "[mit Grafik]") : Pick("[raw image]", "[Originalbild]"));
                 }
             }
             catch (Exception ex)
             {
                 ImgPreview.Source = null;
-                TxtPreviewPath.Text = $"Preview failed: {ex.Message}";
+                TxtPreviewPath.Text = Pick("Preview failed: ", "Vorschau fehlgeschlagen: ") + ex.Message;
             }
         }
 
@@ -939,17 +950,17 @@ namespace VppEasyBuilder
         private void BtnSendImage_Click(object sender, RoutedEventArgs e)
         {
             var sel = CmbRecords.SelectedItem as CogRecordImage;
-            if (sel?.Record == null)
+            if (sel?.Image == null)
             {
-                LogToUI("[System] No image record selected.");
+                LogToUI("[System] " + Pick("No image selected.", "Kein Bild ausgewählt."));
                 return;
             }
 
             try
             {
-                // Export inside the workspace (Kiro's working directory) so the AI can Read it without a
+                // Export inside the workspace (Copilot's working directory) so the AI can view it without a
                 // permission prompt — files under %TEMP% are outside cwd and get blocked in
-                // the non-interactive Kiro CLI session.
+                // the non-interactive Copilot CLI session.
                 string dir = AppPaths.Exports;
                 Directory.CreateDirectory(dir);
                 string safe = Regex.Replace(sel.Path, "[^A-Za-z0-9_.-]", "_");
@@ -961,30 +972,26 @@ namespace VppEasyBuilder
                 {
                     if (bmp == null)
                     {
-                        LogToUI("[Error] Selected record has no renderable image.");
+                        LogToUI("[Error] " + Pick("Cannot display this image.", "Das Bild kann nicht angezeigt werden."));
                         return;
                     }
                     bmp.Save(pngPath, System.Drawing.Imaging.ImageFormat.Png);
                 }
 
-                string graphicsNote = annotated
-                    ? "（含工具标注图形，如 blob 边界、卡尺等）"
-                    : "（仅原始图像，无标注图形）";
-                string prompt =
-                    $"请分析这张 VisionPro 运行记录图像{graphicsNote}：\n" +
-                    $"- 记录路径 (record path): {sel.Path}\n" +
-                    $"- 已导出本地文件 (exported PNG): {pngPath}\n\n" +
-                    $"我的要求：";
+                string graphicsNote = annotated ? Pick("with graphics", "mit Grafik") : Pick("raw image", "Originalbild");
+                string prompt = Pick("Analyze this VisionPro image", "Analysieren Sie dieses VisionPro-Bild")
+                    + $" ({graphicsNote}):\n- {Pick("Record", "Datensatz")}: {sel.Path}\n- PNG: {pngPath}\n\n"
+                    + Pick("My request: ", "Meine Frage: ");
 
                 TxtAiRequirement.Text = prompt;
                 TxtAiRequirement.Focus();
                 TxtAiRequirement.CaretIndex = TxtAiRequirement.Text.Length;
 
-                LogToUI($"[System] Exported '{sel.Path}' -> {pngPath}");
+                LogToUI($"[System] {Pick("Exported", "Exportiert")}: {sel.Path} → {pngPath}");
             }
             catch (Exception ex)
             {
-                LogToUI($"[Error] Failed to export image: {ex.Message}");
+                LogToUI("[Error] " + Pick("Image export failed: ", "Bildexport fehlgeschlagen: ") + ex.Message);
             }
         }
 
@@ -1007,6 +1014,10 @@ namespace VppEasyBuilder
         protected override void OnClosed(EventArgs e)
         {
             base.OnClosed(e);
+            _watcherDebounce?.Stop();
+            UntrackEditor();
+            DiscardReview(refresh: false);
+            ReleaseProject(_vppRoot);
             try
             {
                 _vppWatcher?.Dispose();

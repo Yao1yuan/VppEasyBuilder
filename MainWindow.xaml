@@ -251,24 +251,25 @@
 
             <!-- Toolbar -->
             <Border Grid.Row="0" Background="{StaticResource Surface}" Padding="16,10" BorderBrush="{StaticResource BorderSubtle}" BorderThickness="0,0,0,1">
-                <StackPanel Orientation="Horizontal">
-                    <Button Content="📂  Open VPP…" x:Name="BtnOpenVpp" Height="32" Margin="0,0,8,0"/>
-                    <Button Content="⚙  Model" x:Name="BtnSettings" Height="32" Margin="0,0,16,0"/>
+                <DockPanel>
+                    <Button Content="{x:Static local:UiText.Open}" x:Name="BtnOpenVpp" Height="32" Margin="0,0,8,0"/>
+                    <Button Content="{x:Static local:UiText.Model}" x:Name="BtnSettings" Height="32" Margin="0,0,8,0"/>
+                    <Button Content="{x:Static local:UiText.Undo}" x:Name="BtnUndo" IsEnabled="False" Height="32" Margin="0,0,16,0"/>
                     <Border Background="{StaticResource SurfaceElevated}" CornerRadius="6" Padding="10,4" VerticalAlignment="Center">
-                        <TextBlock x:Name="TxtCurrentVpp" Text="No VPP loaded" FontSize="12" Foreground="{StaticResource TextSecondary}"
+                        <TextBlock x:Name="TxtCurrentVpp" FontSize="12" Foreground="{StaticResource TextSecondary}"
                                    VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="540"/>
                     </Border>
-                </StackPanel>
+                </DockPanel>
             </Border>
 
             <!-- Record Browser: image nodes from the ICogRecord run-record tree -->
             <Border Grid.Row="1" Background="{StaticResource Surface}" Padding="16,8" BorderBrush="{StaticResource BorderSubtle}" BorderThickness="0,0,0,1">
-                <StackPanel Orientation="Horizontal">
-                    <TextBlock Text="🗂  Records" VerticalAlignment="Center" Foreground="{StaticResource TextSecondary}" Margin="0,0,10,0" FontSize="12"/>
-                    <ComboBox x:Name="CmbRecords" Width="430" Height="30" VerticalAlignment="Center"/>
-                    <Button x:Name="BtnRefreshRecords" Content="🔄  Refresh" Height="30" Margin="8,0,0,0"/>
-                    <Button x:Name="BtnPreview" Content="🖼  Preview" Height="30" Margin="6,0,0,0"/>
-                    <Button x:Name="BtnSendImage" Content="📤  Send to AI" Height="30" Margin="6,0,0,0"
+                <WrapPanel>
+                    <TextBlock Text="{x:Static local:UiText.Records}" VerticalAlignment="Center" Foreground="{StaticResource TextSecondary}" Margin="0,0,10,0" FontSize="12"/>
+                    <ComboBox x:Name="CmbRecords" Width="350" Height="30" VerticalAlignment="Center"/>
+                    <Button x:Name="BtnRefreshRecords" Content="{x:Static local:UiText.Refresh}" Height="30" Margin="8,0,0,0"/>
+                    <Button x:Name="BtnPreview" Content="{x:Static local:UiText.Preview}" Height="30" Margin="6,0,0,0"/>
+                    <Button x:Name="BtnSendImage" Content="{x:Static local:UiText.SendImage}" Height="30" Margin="6,0,0,0"
                             Style="{StaticResource PrimaryButton}"/>
                     <TextBlock x:Name="TxtRecordCount" Text="" VerticalAlignment="Center"
                                Foreground="{StaticResource TextDim}" Margin="14,0,0,0" FontSize="11"/>
@@ -284,7 +285,7 @@
                             </StackPanel>
                         </Border>
                     </Popup>
-                </StackPanel>
+                </WrapPanel>
             </Border>
 
             <!-- VisionPro Host -->
@@ -299,6 +300,7 @@
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto"/> <!-- Header -->
                     <RowDefinition Height="*"/>    <!-- Chat Log -->
+                    <RowDefinition Height="Auto"/> <!-- Reviewed change -->
                     <RowDefinition Height="Auto"/> <!-- Input Area -->
                 </Grid.RowDefinitions>
 
@@ -316,7 +318,7 @@
                         <TextBlock Text="VisionPro Copilot" FontSize="17" FontWeight="Bold" Foreground="{StaticResource TextPrimary}"/>
                         <StackPanel Orientation="Horizontal" Margin="0,3,0,0">
                             <Ellipse x:Name="DotStatus" Width="8" Height="8" Fill="{StaticResource Success}" VerticalAlignment="Center" Margin="0,0,6,0"/>
-                            <TextBlock x:Name="TxtStatus" Text="Ready" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource Success}"/>
+                            <TextBlock x:Name="TxtStatus" Text="{x:Static local:UiText.Ready}" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource Success}"/>
                             <TextBlock Text="·" FontSize="12" Foreground="{StaticResource TextDim}" Margin="6,0,6,0"/>
                             <TextBlock x:Name="TxtTimeMetrics" Text="0s" FontSize="12" Foreground="{StaticResource TextSecondary}"/>
                         </StackPanel>
@@ -338,14 +340,29 @@
                         </RichTextBox.Resources>
                         <FlowDocument PagePadding="0">
                             <Paragraph Foreground="#6B7480" FontStyle="Italic" FontSize="12">
-                                <Run>Welcome to VisionPro Copilot. Load a VPP to begin.</Run>
+                                <Run Text="{x:Static local:UiText.Welcome}"/>
                             </Paragraph>
                         </FlowDocument>
                     </RichTextBox>
                 </Border>
 
+                <Border x:Name="ReviewPanel" Grid.Row="2" Visibility="Collapsed" CornerRadius="8"
+                        Padding="12" Margin="0,0,0,12" BorderThickness="1" BorderBrush="{StaticResource AccentBlue}"
+                        Background="{StaticResource SurfaceElevated}">
+                    <StackPanel>
+                        <TextBlock Text="{x:Static local:UiText.Review}" FontWeight="SemiBold" Foreground="{StaticResource TextPrimary}"/>
+                        <ScrollViewer MaxHeight="180" Margin="0,6,0,8" VerticalScrollBarVisibility="Auto">
+                            <TextBlock x:Name="TxtPlan" TextWrapping="Wrap" Foreground="{StaticResource TextSecondary}"/>
+                        </ScrollViewer>
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                            <Button x:Name="BtnDiscard" Content="{x:Static local:UiText.Cancel}" Margin="0,0,8,0"/>
+                            <Button x:Name="BtnReview" Style="{StaticResource PrimaryButton}"/>
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+
                 <!-- Input Area -->
-                <Grid Grid.Row="2">
+                <Grid Grid.Row="3">
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto"/>
                         <RowDefinition Height="Auto"/>
@@ -354,7 +371,7 @@
                     <TextBox x:Name="TxtAiRequirement" Grid.Row="0" Height="84" TextWrapping="Wrap" AcceptsReturn="True"
                              VerticalScrollBarVisibility="Auto"
                              Text="" Padding="10" FontFamily="Segoe UI" FontSize="13"
-                             ToolTip="Type your instruction and press Enter to send (Shift+Enter for new line)"/>
+                             ToolTip="{x:Static local:UiText.Hint}"/>
 
                     <Grid Grid.Row="1" Margin="0,10,0,0">
                         <Grid.ColumnDefinitions>
@@ -362,8 +379,8 @@
                             <ColumnDefinition Width="*"/>
                             <ColumnDefinition Width="Auto"/>
                         </Grid.ColumnDefinitions>
-                        <Button x:Name="BtnResetSession" Grid.Column="0" Content="🧹  Reset" Height="34" Padding="14,0"/>
-                        <Button x:Name="BtnGenerateRun" Grid.Column="2" Content="Send  🚀" Height="34" Padding="20,0" Style="{StaticResource PrimaryButton}"/>
+                        <Button x:Name="BtnResetSession" Grid.Column="0" Content="{x:Static local:UiText.Reset}" Height="34" Padding="14,0"/>
+                        <Button x:Name="BtnGenerateRun" Grid.Column="2" Content="{x:Static local:UiText.Send}" Height="34" Padding="20,0" Style="{StaticResource PrimaryButton}"/>
                     </Grid>
                 </Grid>
             </Grid>

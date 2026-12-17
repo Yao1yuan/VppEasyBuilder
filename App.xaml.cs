@@ -19,6 +19,10 @@ public partial class App : Application
 
     protected override void OnStartup(StartupEventArgs e)
     {
+        // FIRST, before any Cognex type is touched: bind Cognex.* to whatever VisionPro version is
+        // installed on this machine (not only the exact version we compiled against).
+        CognexAssemblyResolver.Install();
+
         // Must be set before any WinForms control is realized: route WndProc exceptions to us.
         try
         {

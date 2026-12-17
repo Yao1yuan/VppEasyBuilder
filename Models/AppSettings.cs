@@ -8,7 +8,7 @@ namespace VppEasyBuilder
     {
         public string Model { get; set; } = "";
         public string DriverPath { get; set; } = "";
-        public string KiroPath { get; set; } = "";
+        public string CopilotPath { get; set; } = "";
         public string? LoadWarning { get; private set; }
 
         public static AppSettings Load()
@@ -20,12 +20,12 @@ namespace VppEasyBuilder
             {
                 return new AppSettings { LoadWarning = "Could not load settings: " + ex.Message };
             }
-            bool legacy = o["ApiKeyEncrypted"] != null || o["BaseUrl"] != null;
+            bool legacy = o["ApiKeyEncrypted"] != null || o["BaseUrl"] != null || o["KiroPath"] != null;
             var settings = new AppSettings
             {
                 Model = legacy ? "" : o.Value<string>("Model") ?? "",
                 DriverPath = o.Value<string>("DriverPath") ?? "",
-                KiroPath = o.Value<string>("KiroPath") ?? ""
+                CopilotPath = o.Value<string>("CopilotPath") ?? ""
             };
             if (legacy)
             {
@@ -44,7 +44,7 @@ namespace VppEasyBuilder
             AppPaths.EnsureDirectories();
             var o = new JObject
             {
-                ["Model"] = Model, ["DriverPath"] = DriverPath, ["KiroPath"] = KiroPath
+                ["Model"] = Model, ["DriverPath"] = DriverPath, ["CopilotPath"] = CopilotPath
             };
             File.WriteAllText(AppPaths.SettingsFile, o.ToString(Formatting.Indented));
         }

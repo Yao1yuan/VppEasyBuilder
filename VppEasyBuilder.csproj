@@ -20,6 +20,10 @@
       <HintPath>C:\Program Files\Cognex\VisionPro\ReferencedAssemblies\Cognex.VisionPro.dll</HintPath>
       <Private>False</Private>
     </Reference>
+    <Reference Include="Cognex.VisionPro.Blob">
+      <HintPath>C:\Program Files\Cognex\VisionPro\ReferencedAssemblies\Cognex.VisionPro.Blob.dll</HintPath>
+      <Private>False</Private>
+    </Reference>
     <Reference Include="Cognex.VisionPro.Display.Controls">
       <HintPath>C:\Program Files\Cognex\VisionPro\ReferencedAssemblies\Cognex.VisionPro.Display.Controls.dll</HintPath>
       <Private>False</Private>
@@ -54,16 +58,25 @@
     <Compile Remove="tests\**\*.cs" />
     <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.8" />
     <PackageReference Include="Newtonsoft.Json" Version="13.0.4" />
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies.net48" Version="1.0.3" PrivateAssets="all" />
   </ItemGroup>
 
-  <!-- Bundle the agent system-prompt skill next to the app. AppPaths.SkillFile looks for it at
-       <InstallDir>\assets\skills\visionpro-expert\skill.md; without it the Copilot runs "naked"
-       (no VisionPro system prompt). This is the single source of truth for the shipped skill. -->
+  <!-- The desktop supplies the agent header; the driver ships the shared rules and review manifest. -->
   <ItemGroup>
     <Content Include="assets\skills\visionpro-expert\skill.md">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
   </ItemGroup>
+
+  <!-- Guard: Cognex DLLs must never sit in the output folder. The app binds to the installed
+       VisionPro; a stray (older/newer) copy here gets loaded alongside it and causes
+       "CogJobManager cannot be converted to CogJobManager". -->
+  <Target Name="WarnStrayCognexDlls" AfterTargets="Build">
+    <ItemGroup>
+      <_StrayCognex Include="$(OutDir)Cognex*.dll" />
+    </ItemGroup>
+    <Warning Condition="'@(_StrayCognex)' != ''" Text="Stray Cognex DLLs in $(OutDir) will clash with the installed VisionPro. Delete them: @(_StrayCognex->'%(Filename)%(Extension)', ', ')" />
+  </Target>
 
   <!-- Build the sibling AGI checkout first. Override VppDriverOutputDir for other layouts. -->
   <PropertyGroup>
@@ -73,8 +86,11 @@
     <Warning Condition="!Exists('$(VppDriverOutputDir)\VppDriver.exe')" Text="Build Cognex-VisionPro-AGI/VppDriver first, or set VppDriverOutputDir. No MCP driver was copied." />
     <ItemGroup Condition="Exists('$(VppDriverOutputDir)\VppDriver.exe')">
       <_VppDriverBin Include="$(VppDriverOutputDir)\**\*.dll;$(VppDriverOutputDir)\VppDriver.exe;$(VppDriverOutputDir)\VppDriver.exe.config" />
+      <_VppDriverBin Include="$(VppDriverOutputDir)\review-tools.json;$(VppDriverOutputDir)\visionpro-expert.md" />
     </ItemGroup>
     <Copy SourceFiles="@(_VppDriverBin)" DestinationFiles="@(_VppDriverBin->'$(OutDir)driver\%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
   </Target>
 
 </Project>
+
+

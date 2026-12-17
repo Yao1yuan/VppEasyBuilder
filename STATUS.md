@@ -14,12 +14,12 @@ The goal is to provide a 10x development experience for professionals who unders
 - Focus on context awareness: AI always knows the currently loaded VPP.
 - Added quick action macros and Enter-to-send support for chat input.
 
-### v0.1 — AI streaming integration
-- Spawns native `kiro-cli chat --v3 --no-interactive --output-format stream-json` via stdio; model selection replaces provider/API-key settings. See [Kiro integration](docs/kiro-integration.md).
+### GitHub Copilot CLI integration
+- Spawns `copilot.exe --output-format json --stream on` via stdio. The model picker uses ACP. See [Copilot integration](docs/copilot-integration.md).
 - Streams events in real time (`[AI]`, `[Tool] Calling X...`, `[Tool] OK`, `[Final]`)
 - UTF-8 stdin/stdout so Chinese prompts and outputs don't corrupt
 - Session resume via `--resume <session_id>` to preserve context across requests
-- `--allowedTools` whitelists all 16 visionpro MCP tools (no prompt approval needed)
+- The custom agent and CLI permissions enumerate the supported VisionPro MCP operations. Shell and direct file writes are denied.
 
 ## MVP roadmap (Copilot Approach)
 

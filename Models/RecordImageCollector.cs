@@ -62,6 +62,19 @@ namespace VppEasyBuilder
     /// </summary>
     public static class RecordImageCollector
     {
+        public static List<CogRecordImage> FromTrial(object evidence, string runId)
+        {
+            var records = new List<CogRecordImage>();
+            if (evidence is ICogRecord root) Walk(root, runId, records);
+            else if (evidence is ICogImage image)
+                records.Add(new CogRecordImage(runId, UiText.Pick("Raw", "Original"), image));
+            if (records.Count == 0)
+                throw new InvalidOperationException(UiText.Pick("No trial image available.", "Kein Bild für den Probelauf verfügbar."));
+            if (records[0].Record != null)
+                records.Add(new CogRecordImage(records[0].Path, UiText.Pick("Raw", "Original"), records[0].Image));
+            return records;
+        }
+
         public static List<CogRecordImage> Collect(object vppRoot)
         {
             var sink = new List<CogRecordImage>();
