@@ -33,8 +33,8 @@ dotnet build VppEasyBuilder.csproj -p:Platform=x64
 
 The build copies the driver, `review-tools.json`, `visionpro-expert.md` and its runtime DLLs from the sibling AGI repository.
 For other layouts, pass `-p:VppDriverOutputDir=<directory>`. Missing driver builds
-produce a warning. Keep the existing licensed `license.key` and knowledge database
-beside the deployed driver; these are not committed or overwritten by the build.
+produce a warning. Keep the knowledge database beside the deployed driver; it is
+not committed or overwritten by the build.
 
 The app creates `.github\agents\vpp-copilot.agent.md` and `vpp-mcp.json` under
 `%LOCALAPPDATA%\VppCopilot\workspace` before sending a message. The agent profile

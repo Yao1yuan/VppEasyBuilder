@@ -67,9 +67,8 @@ The system consists of two sibling repositories:
                │                              ▼
                │           ┌──────────────────────────────────────┐
                │           │ VppDriver.exe (MCP server)           │
-               │            │ ├ inspection + Blob proposals        │
-               │            │ ├ kb_search / kb_resolve / kb_open   │
-               │           │ └ license check                      │
+               │           │ ├ inspection + Blob proposals        │
+               │           │ └ kb_search / kb_resolve / kb_open   │
                │           └──────────────────────────────────────┘
                │                      │                   │
                │  CogSerializer R/W   │                   │ read-only queries
@@ -244,12 +243,6 @@ VisionPro's `CreateNewScript` seeds only a fixed set of base references and does
 
 The driver releases the old project before loading another and on exit. A failed load leaves no active project. A shut-down JobManager is never saved.
 
-#### Licensing
-
-Before every tool call, the driver checks whether `license.key` in its directory matches the machine code. Hot activation is supported: dropping in a key takes effect on the next call without a restart. When unlicensed, the call returns the machine code and activation instructions and performs no operation.
-
-> ⚠️ The current scheme embeds the signing secret in the driver binary and can be bypassed by decompilation. Before external distribution, switch to asymmetric signatures: the private key stays with the developer, the driver only contains the public key for verification.
-
 ### 4.4 Offline Knowledge Base
 
 #### Build (`Cognex-VisionPro-AGI/vpro_doc/build_kb_all.py`)
@@ -338,7 +331,7 @@ VppEasyBuilder/
 
 Cognex-VisionPro-AGI/
 ├── VppDriver/
-│   ├── Program.cs                 MCP dispatch and licensing
+│   ├── Program.cs                 MCP dispatch and tool routing
 │   ├── ProjectGraph.cs            Scoped IDs, bindings and terminals
 │   ├── ReviewedChange.cs          Proposal and isolated staging
 │   ├── BlobArea.cs, RunReport.cs  Measurement policy and run evidence
@@ -393,14 +386,13 @@ For other layouts, pass `-p:VppDriverOutputDir=<dir>`.
     ├── VppDriver.exe (+ dependency DLLs, e_sqlite3.dll)
     ├── review-tools.json
     ├── visionpro-expert.md
-    ├── visionpro_all.db      ← knowledge base, deployed separately
-    └── license.key           ← license file, deployed separately
+    └── visionpro_all.db      ← knowledge base, deployed separately
 ```
 
 **Important**
 
 - **Never place any `Cognex*.dll` in the install directory or in `driver\`.** The app uses the VisionPro installed on the target machine; an extra copy gets loaded alongside it and causes type-conversion errors. The build emits a warning if Cognex DLLs are found in the output directory.
-- `visionpro_all.db` and `license.key` are never generated or overwritten by the build and must not be committed.
+- `visionpro_all.db` is never generated or overwritten by the build and must not be committed.
 
 ### Runtime data (`%LOCALAPPDATA%\VppCopilot\`)
 
@@ -447,7 +439,7 @@ Knowledge-base compatibility was verified with the driver's own SQLite build (3.
 | Whole-word KB matching | Searching `caliper` does not match content that only contains `CogCaliperTool` |
 | KB terminology | English and German keywords are preferred; selected Chinese aliases are retained. |
 | Images require a run | Run records are in-memory state, not stored in the `.vpp`; a freshly loaded project must be run once |
-| Weak licensing | See [Licensing](#licensing) |
+| Internal use only | The driver has no license check; distribute only within the team |
 | Data leaves the machine | Prompts, VPP structure and exported images can reach the cloud model via GitHub Copilot; obtain information-security approval before using company data |
 
 ---
@@ -468,5 +460,4 @@ Knowledge-base compatibility was verified with the driver's own SQLite build (3.
 - Persist sessions per VPP; per-VPP notes file as long-term memory
 - Extend reviewed changes and undo beyond Blob area filtering
 - Better retrieval: camel-case identifier splitting, hybrid vector search
-- Asymmetric license signatures
 - Experiment logging and a batch evaluation harness (groundwork for the thesis experiments)

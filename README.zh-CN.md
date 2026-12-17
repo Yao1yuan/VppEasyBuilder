@@ -67,8 +67,7 @@
               │            ┌────────────────────────────────────┐
               │            │ VppDriver.exe(MCP 服务器)          │
               │            │ ├ 工程检查和 Blob 变更提案          │
-              │            │ ├ kb_search / kb_resolve / kb_open │
-              │            │ └ 授权校验                          │
+              │            │ └ kb_search / kb_resolve / kb_open │
               │            └───────┬─────────────────┬──────────┘
               │                    │                 │
               │   CogSerializer 读写 │                 │ 只读查询
@@ -243,12 +242,6 @@ VisionPro 的 `CreateNewScript` 只放了一组基础引用,**不会**按工具�
 
 驱动在加载新工程前和退出时释放旧对象。加载失败后不保留旧项目引用。`Shutdown()` 后不再保存。
 
-#### 授权
-
-每次调用工具前都会检查驱动目录下的 `license.key` 是否和本机机器码匹配。支持热激活:放入 key 后不用重启,下一次调用就生效。未授权时返回机器码和激活说明,不执行任何操作。
-
-> ⚠️ 当前方案的签发密钥内嵌在驱动程序里,反编译即可绕过。对外发布前建议改为非对称签名:私钥只在开发者手里,驱动里只放公钥做验证。
-
 ### 4.4 离线知识库
 
 #### 构建(`Cognex-VisionPro-AGI/vpro_doc/build_kb_all.py`)
@@ -335,7 +328,7 @@ VppEasyBuilder/
 
 Cognex-VisionPro-AGI/
 ├── VppDriver/
-│   ├── Program.cs                 MCP 服务器、工具路由和授权
+│   ├── Program.cs                 MCP 服务器和工具路由
 │   ├── VppDriver.csproj           旧式 csproj + packages.config
 │   └── smoke_mcp.py               MCP 传输层冒烟测试
 ├── vpro_doc/
@@ -386,14 +379,13 @@ $refs = "<Microsoft.NETFramework.ReferenceAssemblies.net48 的 build\ 目录>"  
     ├── VppDriver.exe(及依赖 DLL、e_sqlite3.dll)
     ├── review-tools.json
     ├── visionpro-expert.md
-    ├── visionpro_all.db      ← 知识库,需单独放置
-    └── license.key           ← 授权文件,需单独放置
+    └── visionpro_all.db      ← 知识库,需单独放置
 ```
 
 **注意**
 
 - **不要把任何 `Cognex*.dll` 放进安装目录或 `driver\`。** 程序使用目标机安装的 VisionPro;多余的副本会和安装版同时加载,导致类型转换错误。构建时如果发现输出目录有 Cognex DLL,会给出警告。
-- `visionpro_all.db` 和 `license.key` 不会被构建生成或覆盖,也不应提交到仓库。
+- `visionpro_all.db` 不会被构建生成或覆盖,也不应提交到仓库。
 
 ### 运行时数据(`%LOCALAPPDATA%\VppCopilot\`)
 
@@ -438,7 +430,7 @@ python ../Cognex-VisionPro-AGI/VppDriver/smoke_mcp.py bin/x64/Debug/net48/driver
 | 知识库按整词匹配 | 搜 `caliper` 匹配不到只写成 `CogCaliperTool` 的内容 |
 | 知识库术语 | 以德英关键词为主，兼容部分中文术语 |
 | 需要先运行才有结果图 | 运行记录是内存状态,不存储在 `.vpp` 里;刚加载的工程要先运行一次 |
-| 授权方案较弱 | 见 [4.3 授权](#授权) |
+| 仅限内部使用 | 驱动没有授权校验，只在团队内部分发 |
 | 数据流向云端 | 提示词、VPP 结构和导出的图像可能经 GitHub Copilot 发送给云端模型，处理公司数据前需要获得信息安全部门批准 |
 
 ---
@@ -459,5 +451,4 @@ python ../Cognex-VisionPro-AGI/VppDriver/smoke_mcp.py bin/x64/Debug/net48/driver
 - 会话按 VPP 持久化;每个 VPP 配一份笔记文件,作为长期记忆
 - 记录 AI 每次修改的日志,支持撤销
 - 改进检索:驼峰类名拆词、混合向量检索
-- 授权改为非对称签名
 - 实验日志与批量评测程序(为毕业论文实验做准备)
