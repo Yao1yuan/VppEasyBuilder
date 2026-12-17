@@ -228,7 +228,7 @@ class Program
             try { McpConfig.Write(config, testDriver, testProject, proposal); } catch (InvalidDataException) { rejected = true; }
             Check(rejected, "never grant direct method invocation in review mode");
             File.WriteAllText(manifest, JsonConvert.SerializeObject(new[] { "vpp_load_file", "vpp_list_tools", "vpp_snapshot",
-                "vpp_get_property", "vpp_extract_script", "vpp_plan_change", "kb_search", "kb_open", "kb_resolve" }));
+                "vpp_get_property", "vpp_extract_script", "vpp_plan_change", "kb_search", "kb_open", "kb_resolve", "kb_members" }));
             McpConfig.Write(config, testDriver, testProject, proposal);
             var agent = JObject.Parse(File.ReadAllText(config));
             Check(agent["mcpServers"]?[McpConfig.ServerName]?["command"]?.ToString() == testDriver, "MCP executable preserved");

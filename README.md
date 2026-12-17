@@ -68,7 +68,7 @@ The system consists of two sibling repositories:
                │           ┌──────────────────────────────────────┐
                │           │ VppDriver.exe (MCP server)           │
                │           │ ├ inspection + Blob proposals        │
-               │           │ └ kb_search / kb_resolve / kb_open   │
+               │           │ └ kb_search / kb_members / kb_resolve│
                │           └──────────────────────────────────────┘
                │                      │                   │
                │  CogSerializer R/W   │                   │ read-only queries
@@ -286,9 +286,11 @@ CREATE VIRTUAL TABLE chunks_fts USING fts5(
 
 FTS5 treats a bare multi-word query as an implicit AND, so a long natural-language query almost never matches. The driver therefore:
 
-1. Normalizes Unicode, maps terms such as `Flächenfilter` via `search_terms.json` and quotes each token.
-2. Tries all terms (AND), then any term (OR), always preserving `doc_type`. `kb_resolve` never falls back to a concept search.
-3. Ranks by `bm25` and builds a `snippet()` of the `content` column with `[ ]` highlighting.
+1. Normalizes Unicode, maps terms such as `Flächenfilter` via `search_terms.json` (fallback only; agents are told to query in English) and quotes each token.
+2. Tries all terms (AND), then any term (OR), always preserving `doc_type` and the optional `namespace` scope for API pages. `kb_resolve` never falls back to a concept search.
+3. Ranks by `bm25` and builds a `snippet()` of the `content` column with `[ ]` highlighting. Each result carries its `help_id`.
+
+`kb_members(type)` reads the Help IDs below `T:<type>` and returns the declared members with C# signatures and summaries, so the agent walks types (`CogBlobTool` → `CogBlob` → `CogBlobMeasure`) instead of guessing keywords. `Cognex-VisionPro-AGI/vpro_doc/kb_eval.json` with `tests/KbEval` measures retrieval on 36 tasks.
 
 Database location: the `VPRO_KB_DB` environment variable if set, otherwise `visionpro_all.db` next to the driver.
 
@@ -298,7 +300,7 @@ This file holds only the Copilot agent header (name, tool list placeholder, `str
 
 - **Tool scope**: only the reviewed `vpp_*`, `kb_*` and three read-only file tools; no shell, no direct file edits.
 - **Languages**: German and English first; follow the engineer's language; decimal comma in German, decimal point in English; SDK names and paths verbatim.
-- **Workflow by request**: image only → `view` once, no project load; how-to → walkthrough KB with `source_path`/`anchor`; API → `kb_resolve` + `kb_open`, never a walkthrough as API evidence.
+- **Workflow by request**: image only → `view` once, no project load; how-to → walkthrough KB with `source_path`/`anchor`; API → `kb_members` from the selected tool type, or `kb_search` scoped to its namespace, then `kb_open`; queries in English; never a walkthrough as API evidence.
 - **Inspection**: `vpp_snapshot` IDs and revision, `<ROOT>` for the root, no guessed tool names or property paths.
 - **Blob area review**: distinguish `gte`/`gt`, never round, `ConnectivityMinPixels` is not an area filter; one `vpp_plan_change` per turn, and a proposal is never reported as applied.
 - **Results**: report measurements, not assumptions; `Reject` is a completed inspection, not an error.
@@ -437,7 +439,7 @@ Knowledge-base compatibility was verified with the driver's own SQLite build (3.
 | Reviewed edits | One Blob proposal per turn. Undo is available for the last save in this open project; backups stay beside the file. |
 | Sessions not persisted | `sessionId` lives in memory only; restarting the app starts a new session |
 | Whole-word KB matching | Searching `caliper` does not match content that only contains `CogCaliperTool` |
-| KB terminology | English and German keywords are preferred; selected Chinese aliases are retained. |
+| KB terminology | Agents query in English and translate German or Chinese themselves; `search_terms.json` is only a fallback. |
 | Images require a run | Run records are in-memory state, not stored in the `.vpp`; a freshly loaded project must be run once |
 | Internal use only | The driver has no license check; distribute only within the team |
 | Data leaves the machine | Prompts, VPP structure and exported images can reach the cloud model via GitHub Copilot; obtain information-security approval before using company data |

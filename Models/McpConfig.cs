@@ -14,7 +14,7 @@ namespace VppEasyBuilder
         private static readonly string[] Supported =
         {
             "vpp_load_file", "vpp_list_tools", "vpp_snapshot", "vpp_get_property",
-            "vpp_extract_script", "vpp_plan_change", "kb_search", "kb_open", "kb_resolve"
+            "vpp_extract_script", "vpp_plan_change", "kb_search", "kb_open", "kb_resolve", "kb_members"
         };
 
         public static string ToolPermissions { get; private set; } = "";

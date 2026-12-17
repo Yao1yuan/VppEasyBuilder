@@ -67,7 +67,7 @@
               │            ┌────────────────────────────────────┐
               │            │ VppDriver.exe(MCP 服务器)          │
               │            │ ├ 工程检查和 Blob 变更提案          │
-              │            │ └ kb_search / kb_resolve / kb_open │
+              │            │ └ kb_search / kb_members / kb_open │
               │            └───────┬─────────────────┬──────────┘
               │                    │                 │
               │   CogSerializer 读写 │                 │ 只读查询
@@ -283,9 +283,11 @@ CREATE VIRTUAL TABLE chunks_fts USING fts5(
 
 FTS5 默认把多个词当作 AND,一句长的自然语言查询几乎匹配不到任何结果。驱动的做法:
 
-1. Unicode 分词，按 `search_terms.json` 映射德语和常用中文术语，英文词直接查询。
-2. 依次尝试 AND、OR，始终保留 `doc_type`。`kb_resolve` 只查 API，不回退到教程。
-3. 按 `bm25` 排序,用 `snippet()` 在 `content` 列生成带 `[ ]` 高亮的摘要。
+1. Unicode 分词，英文词直接查询；`search_terms.json` 只作德语和常用中文术语的兜底，模型被要求用英文查询。
+2. 依次尝试 AND、OR，始终保留 `doc_type`，API 结果还可以用 `namespace` 限定范围。`kb_resolve` 只查 API，不回退到教程。
+3. 按 `bm25` 排序,用 `snippet()` 在 `content` 列生成带 `[ ]` 高亮的摘要；每条结果带 `help_id`。
+
+`kb_members(type)` 读取 `T:<类型>` 下的 Help ID，返回该类型声明的成员、C# 签名和简介，模型可以沿着类型逐层查找（`CogBlobTool` → `CogBlob` → `CogBlobMeasure`），不用猜关键词。`Cognex-VisionPro-AGI/vpro_doc/kb_eval.json` 加 `tests/KbEval` 用 36 道题衡量检索效果。
 
 数据库路径:优先读取环境变量 `VPRO_KB_DB`,否则用驱动同目录下的 `visionpro_all.db`。
 
@@ -295,7 +297,7 @@ FTS5 默认把多个词当作 AND,一句长的自然语言查询几乎匹配不�
 
 - **工具范围**:只有审批清单内的 `vpp_*`、`kb_*` 和三个只读文件工具，没有 shell，不直接改文件。
 - **语言**:以德英为主，跟随工程师使用的语言；德语用小数逗号，英语用小数点；SDK 名称和路径保持原样。
-- **按请求选流程**:只看图 → 调用一次 `view`，不加载工程；怎么做 → 查 walkthrough 知识库并注明 `source_path`/`anchor`；API → `kb_resolve` + `kb_open`，不能拿教程当 API 依据。
+- **按请求选流程**:只看图 → 调用一次 `view`，不加载工程；怎么做 → 查 walkthrough 知识库并注明 `source_path`/`anchor`；API → 从当前工具类型用 `kb_members` 逐层查找，或用限定命名空间的 `kb_search`，再 `kb_open` 核实；查询一律用英文；不能拿教程当 API 依据。
 - **检查工程**:使用 `vpp_snapshot` 返回的 ID 和版本，根对象用 `<ROOT>`，不猜工具名和属性路径。
 - **Blob 面积审阅**:区分 `gte`/`gt`，不取整；`ConnectivityMinPixels` 不是面积过滤；每轮只发一次 `vpp_plan_change`，提案不能说成已应用。
 - **结果**:报告实测结果，不报推测；`Reject` 是完成的检测，不是执行错误。
@@ -428,7 +430,7 @@ python ../Cognex-VisionPro-AGI/VppDriver/smoke_mcp.py bin/x64/Debug/net48/driver
 | 审批范围 | 每轮一份 Blob 提案，撤销仅限当前打开的工程上次保存 |
 | 会话不持久 | `sessionId` 只在内存里,重启程序后是新会话 |
 | 知识库按整词匹配 | 搜 `caliper` 匹配不到只写成 `CogCaliperTool` 的内容 |
-| 知识库术语 | 以德英关键词为主，兼容部分中文术语 |
+| 知识库术语 | 模型用英文查询，中文和德文由模型自己翻译；`search_terms.json` 只作兜底 |
 | 需要先运行才有结果图 | 运行记录是内存状态,不存储在 `.vpp` 里;刚加载的工程要先运行一次 |
 | 仅限内部使用 | 驱动没有授权校验，只在团队内部分发 |
 | 数据流向云端 | 提示词、VPP 结构和导出的图像可能经 GitHub Copilot 发送给云端模型，处理公司数据前需要获得信息安全部门批准 |
