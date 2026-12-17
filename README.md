@@ -294,14 +294,14 @@ Database location: the `VPRO_KB_DB` environment variable if set, otherwise `visi
 
 ### 4.5 System Prompt (`assets/skills/visionpro-expert/skill.md`)
 
-The desktop reads only the Copilot front matter of this host template. The driver supplies the shared body in `visionpro-expert.md` and the restricted tool manifest. Core rules:
+This file holds only the Copilot agent header (name, tool list placeholder, `strict-tools-list`). The rules come from the driver's `visionpro-expert.md` (source: `Cognex-VisionPro-AGI/.claude/skills/visionpro-expert/skill.md`); edit them there. Before each request the app writes `vpp-copilot.agent.md` = header + review-mode note + driver rules. Core rules:
 
-- **Tool scope** — only reviewed `vpp_*`, `kb_*` and three read-only file tools; no shell.
-- **No guessed property paths** — `vpp_get_property(tool, ".")` must be called before setting any nested value.
-- **No invented API symbols** — every type, method, enum and property used in a script must be verified via `kb_search(doc_type="api")` or runtime structure.
-- **Image-only fast path** — when the user only asks to analyze an image, read the PNG once with `view` and do not load or inspect the VPP.
-- **Approval gate** — destructive actions (rewiring, threshold changes, script injection) require a diagnosis, plan and risk statement first, and explicit user approval.
-- **Driver reality notes** — `tool_name` is an index key, not a path; use `<ROOT>` for the root; script references are added automatically; etc.
+- **Tool scope**: only the reviewed `vpp_*`, `kb_*` and three read-only file tools; no shell, no direct file edits.
+- **Languages**: German and English first; follow the engineer's language; decimal comma in German, decimal point in English; SDK names and paths verbatim.
+- **Workflow by request**: image only → `view` once, no project load; how-to → walkthrough KB with `source_path`/`anchor`; API → `kb_resolve` + `kb_open`, never a walkthrough as API evidence.
+- **Inspection**: `vpp_snapshot` IDs and revision, `<ROOT>` for the root, no guessed tool names or property paths.
+- **Blob area review**: distinguish `gte`/`gt`, never round, `ConnectivityMinPixels` is not an area filter; one `vpp_plan_change` per turn, and a proposal is never reported as applied.
+- **Results**: report measurements, not assumptions; `Reject` is a completed inspection, not an error.
 
 ---
 
@@ -323,7 +323,7 @@ VppEasyBuilder/
 │   ├── MarkdownRenderer.cs        Chat Markdown rendering
 │   ├── RecordImageCollector.cs    Run-record tree traversal
 │   └── RecordImageRenderer.cs     Off-screen rendering with graphic overlays
-├── assets/skills/visionpro-expert/skill.md   System prompt
+├── assets/skills/visionpro-expert/skill.md   Copilot agent header (rules come from the driver)
 ├── docs/copilot-integration.md    Copilot integration and setup
 ├── tests/CopilotIntegration/      Integration regression harness
 ├── test.vpp                       Sample project

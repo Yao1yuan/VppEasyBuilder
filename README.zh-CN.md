@@ -291,14 +291,14 @@ FTS5 默认把多个词当作 AND,一句长的自然语言查询几乎匹配不�
 
 ### 4.5 系统提示词(`assets/skills/visionpro-expert/skill.md`)
 
-只使用桌面模板的 Copilot 配置头。共同规则由驱动提供的 `visionpro-expert.md` 加载。核心规则:
+这个文件只保存 Copilot 智能体配置头（名称、工具列表占位符、`strict-tools-list`）。规则来自驱动目录的 `visionpro-expert.md`（源文件：`Cognex-VisionPro-AGI/.claude/skills/visionpro-expert/skill.md`），要改规则就改那份。每次请求前，程序生成 `vpp-copilot.agent.md` = 配置头 + 审阅模式说明 + 驱动规则。核心规则:
 
-- **工具范围**:只有审批清单内的 `vpp_*`、`kb_*` 和三个只读文件工具，没有 shell。
-- **属性路径零幻觉**:修改任何嵌套属性前,必须先 `vpp_get_property(tool, ".")` 查看结构。
-- **API 符号零幻觉**:写脚本时用到的类型、方法、枚举、属性,必须先通过 `kb_search(doc_type="api")` 或运行时结构核实。
-- **看图快速通道**:用户只是让分析图片时,只调用一次 `view` 看 PNG,不去加载和检查 VPP 结构。
-- **审批门槛**:改阈值、重新接线、注入脚本这类有破坏性的操作,先给出诊断、方案和风险,等用户确认。
-- **驱动约束说明**:`tool_name` 是索引键不是路径,根对象用 `<ROOT>`,脚本引用会自动补齐等。
+- **工具范围**:只有审批清单内的 `vpp_*`、`kb_*` 和三个只读文件工具，没有 shell，不直接改文件。
+- **语言**:以德英为主，跟随工程师使用的语言；德语用小数逗号，英语用小数点；SDK 名称和路径保持原样。
+- **按请求选流程**:只看图 → 调用一次 `view`，不加载工程；怎么做 → 查 walkthrough 知识库并注明 `source_path`/`anchor`；API → `kb_resolve` + `kb_open`，不能拿教程当 API 依据。
+- **检查工程**:使用 `vpp_snapshot` 返回的 ID 和版本，根对象用 `<ROOT>`，不猜工具名和属性路径。
+- **Blob 面积审阅**:区分 `gte`/`gt`，不取整；`ConnectivityMinPixels` 不是面积过滤；每轮只发一次 `vpp_plan_change`，提案不能说成已应用。
+- **结果**:报告实测结果，不报推测；`Reject` 是完成的检测，不是执行错误。
 
 ---
 
@@ -320,7 +320,7 @@ VppEasyBuilder/
 │   ├── MarkdownRenderer.cs        聊天消息 Markdown 渲染
 │   ├── RecordImageCollector.cs    运行记录树遍历
 │   └── RecordImageRenderer.cs     带图形标注的离屏渲染
-├── assets/skills/visionpro-expert/skill.md   系统提示词
+├── assets/skills/visionpro-expert/skill.md   Copilot 智能体配置头(规则来自驱动)
 ├── docs/copilot-integration.md    Copilot 接入说明
 ├── tests/CopilotIntegration/      集成回归测试
 ├── test.vpp                       示例工程
