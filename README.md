@@ -432,8 +432,11 @@ dotnet run --project tests\CopilotIntegration\CopilotIntegration.csproj -- --cop
 # --sample <vpp> selects the project (default: QuickBuild "Count holes" sample).
 dotnet run --project tests\CopilotIntegration\CopilotIntegration.csproj -- --copilot --live
 
-# Driver MCP transport smoke test: handshake, notifications, tool discovery, ping; no VPP changes
-python ../Cognex-VisionPro-AGI/VppDriver/smoke_mcp.py bin/x64/Debug/net48/driver/VppDriver.exe
+# Driver: review kinds, vpp_inspect, property paths, KB queries; no customer project or job is run
+dotnet run --project ../Cognex-VisionPro-AGI/tests/BlobArea/BlobArea.csproj
+
+# Real-model regression cases (uses quota, see tests/LiveCases/README.md)
+tests\LiveCases\bin\Release\net48\LiveCases.exe --cli <copilot.exe>
 ```
 
 Knowledge-base compatibility was verified with the driver's own SQLite build (3.50.4): tables were created with the build script's exact DDL, and the driver's exact queries were tested for AND, OR, `doc_type` filtering, NULL columns and `kb_open` — all passed.

@@ -84,7 +84,7 @@ dotnet run --project tests\CopilotIntegration\CopilotIntegration.csproj -- --loa
 dotnet run --project tests\CopilotIntegration\CopilotIntegration.csproj -- --copilot
 # Opt-in inference: two small requests using existing account allowance:
 dotnet run --project tests\CopilotIntegration\CopilotIntegration.csproj -- --copilot --live
-python ../Cognex-VisionPro-AGI/VppDriver/smoke_mcp.py bin/x64/Debug/net48/driver/VppDriver.exe
+dotnet run --project ../Cognex-VisionPro-AGI/tests/BlobArea/BlobArea.csproj
 ```
 
 The regression harness covers argument escaping, settings migration, model
@@ -96,11 +96,13 @@ default: the QuickBuild "Count holes" sample). It sends two messages in one sess
 checks the context, that both use the same driver process and that closing the session
 ends it. With `--models a,b` the second message runs on the second model. It does not
 modify or run a VPP project, or change billing/account settings.
-`--load-sample` loads a temporary copy with the packaged Debug driver, then
-lists tools and checks for a root without running a job. Its 180-second per-request
-diagnostic limit is independent of the app's 60-second MCP setting.
-The Python MCP test checks initialization, notifications, tool discovery and ping without
-changing a VPP file.
+`--load-sample` loads a temporary copy with the packaged Debug driver, lists tools and
+checks for a root without running a job. If the project has a PMAlign tool, it also
+plans `pmalign_accept` 0.7 and stages it through `ReviewedProposal` on an offline copy.
+Its 180-second per-request diagnostic limit is independent of the app's 60-second MCP setting.
+The driver tests (`tests/BlobArea`) cover the review kinds, `vpp_inspect`, property paths
+and knowledge-base queries on synthetic projects and the QuickBuild sample.
+`tests/LiveCases` runs real-model regression cases; see its README.
 
 For CLI-specific options see `copilot help agents`, `copilot help mcp`,
 `copilot help permissions` and `copilot help acp`.

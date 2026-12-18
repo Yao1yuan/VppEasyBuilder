@@ -423,8 +423,11 @@ dotnet run --project tests\CopilotIntegration\CopilotIntegration.csproj -- --cop
 # --sample <vpp> 指定工程(默认是 QuickBuild 的"数孔"示例)
 dotnet run --project tests\CopilotIntegration\CopilotIntegration.csproj -- --copilot --live
 
-# 驱动 MCP 传输层冒烟测试:握手、通知、工具发现、ping,不修改任何 VPP
-python ../Cognex-VisionPro-AGI/VppDriver/smoke_mcp.py bin/x64/Debug/net48/driver/VppDriver.exe
+# 驱动测试：审阅修改类型、vpp_inspect、属性路径、知识库查询；不打开客户工程，不运行作业
+dotnet run --project ../Cognex-VisionPro-AGI/tests/BlobArea/BlobArea.csproj
+
+# 真实模型回归用例(消耗额度，见 tests/LiveCases/README.md)
+tests\LiveCases\bin\Release\net48\LiveCases.exe --cli <copilot.exe>
 ```
 
 知识库兼容性已用驱动自带的 SQLite(3.50.4)验证:按建库脚本的表结构建表,再用驱动的原始查询语句测试 AND、OR、`doc_type` 过滤、NULL 字段和 `kb_open`,全部通过。
