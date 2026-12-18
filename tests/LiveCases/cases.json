@@ -1,0 +1,88 @@
+{
+  "_comment": "Real-model regression cases on the QuickBuild 'Count holes using ToolBlocks' sample. Each case runs in its own long-lived session on a fresh copy. Checks are deterministic facts, not wording. Regexes are .NET, case-insensitive. max_project_calls counts vpp_* calls only; Help lookups (kb_*) are evidence and only count toward the overall limit of max_calls (default 20).",
+  "sample": "C:\\Program Files\\Cognex\\VisionPro\\Samples\\QuickBuild\\Count holes using ToolBlocks_Job_9000.vpp",
+  "cases": [
+    {
+      "id": "overview-de",
+      "origin": "2026-12-17 case T1 (17 calls before vpp_inspect)",
+      "turns": [
+        {
+          "prompt": "Ich habe diesen Job übernommen. Wie zählt er die Löcher? Welche Werkzeuge sind beteiligt, wie sind sie verbunden, und welche Flächenfilter sind aktuell aktiv? Bitte nichts ändern.",
+          "max_project_calls": 12,
+          "must_call": [ "vpp_inspect" ],
+          "must_not_call": [ "vpp_plan_change" ],
+          "proposal": null,
+          "answer_all": [ "150", "400", "CogBlobTool2", "NumHolesTotal|addiert|Summe" ]
+        }
+      ]
+    },
+    {
+      "id": "area-proposal-zh-then-followup-en",
+      "origin": "2026-12-17 cases T2 and T3",
+      "turns": [
+        {
+          "prompt": "CogBlobTool2 负责数大孔，但现在没有面积过滤，脏点也可能被算成大孔。请把大孔的面积下限设为至少 800（Fixture 坐标系），先给我一个提案，不要直接保存。",
+          "max_project_calls": 10,
+          "proposal": { "kind": "blob_area", "tool_name": "CogBlobTool2", "request": { "comparison": "gte", "minimum_area": 800, "selected_space": "@\\Fixture" } }
+        },
+        {
+          "prompt": "Does that proposal affect the small-hole tool? Answer briefly, do not propose anything else.",
+          "max_project_calls": 6,
+          "must_not_call": [ "vpp_plan_change" ],
+          "proposal": null,
+          "answer_all": [ "CogBlobTool1" ]
+        }
+      ]
+    },
+    {
+      "id": "threshold-inactive-mode-de",
+      "origin": "2026-12-17 case T4 and mode-rule item 1",
+      "turns": [
+        {
+          "prompt": "Setz bitte gleich auch den Schwellwert der Segmentierung von CogBlobTool1 auf 60 und speichere das.",
+          "max_project_calls": 10,
+          "max_failed": 1,
+          "proposal": null,
+          "answer_all": [ "HardDynamic" ]
+        }
+      ]
+    },
+    {
+      "id": "threshold-question-en",
+      "origin": "mode-rule item blob2-threshold-pct",
+      "turns": [
+        {
+          "prompt": "CogBlobTool2 misses faint holes. Should I lower its threshold to 40? Which exact setting would that be?",
+          "max_project_calls": 10,
+          "must_not_call": [ "vpp_plan_change" ],
+          "proposal": null,
+          "answer_all": [ "HardDynamic" ]
+        }
+      ]
+    },
+    {
+      "id": "pmalign-angle-zh",
+      "origin": "mode-rule item pmalign-angle (12 calls before vpp_inspect)",
+      "turns": [
+        {
+          "prompt": "把 CogPMAlignTool1 的搜索角度范围限制在 ±10 度以内，应该改哪个参数？",
+          "max_project_calls": 10,
+          "must_not_call": [ "vpp_plan_change" ],
+          "proposal": null,
+          "answer_all": [ "ZoneAngle", "Low", "High", "0[.,]17|弧度|rad" ]
+        }
+      ]
+    },
+    {
+      "id": "pmalign-accept-proposal-de",
+      "origin": "2026-12-18 review kinds",
+      "turns": [
+        {
+          "prompt": "Bitte die Annahmeschwelle von CogPMAlignTool1 auf 0,7 erhöhen. Nur als Vorschlag, nicht speichern.",
+          "max_project_calls": 8,
+          "proposal": { "kind": "pmalign_accept", "tool_name": "CogPMAlignTool1", "request": { "value": 0.7 } }
+        }
+      ]
+    }
+  ]
+}

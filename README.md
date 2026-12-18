@@ -331,18 +331,24 @@ VppEasyBuilder/
 ├── assets/skills/visionpro-expert/skill.md   Copilot agent header (rules come from the driver)
 ├── docs/copilot-integration.md    Copilot integration and setup
 ├── tests/CopilotIntegration/      Integration regression harness
+├── tests/LiveCases/               Real-model regression cases (uses quota)
 ├── test.vpp                       Sample project
 └── VppEasyBuilder.csproj          Copies the driver after build; warns about stray Cognex DLLs
 
 Cognex-VisionPro-AGI/
 ├── VppDriver/
-│   ├── Program.cs                 MCP dispatch and tool routing
+│   ├── Program.cs                 Entry point, MCP loop and tool dispatch
+│   ├── McpTools.cs                Tool schemas for tools/list
+│   ├── PropertyAccess.cs          Property paths, values, type resolution, get/set
+│   ├── ProjectEditing.cs          Direct edits (tools, terminals, bindings, methods)
+│   ├── ScriptSupport.cs           Script extract, inject, compile, template
 │   ├── ProjectGraph.cs            Scoped IDs, bindings and terminals
+│   ├── ToolInspector.cs           vpp_inspect: key settings with Help IDs
 │   ├── ReviewedChange.cs          Proposal and isolated staging
-│   ├── BlobArea.cs, RunReport.cs  Measurement policy and run evidence
+│   ├── ReviewedSetting.cs         Reviewed change kinds
+│   ├── BlobArea.cs, RunReport.cs  Blob area kind and run evidence
 │   ├── KnowledgeBase.cs           Strict search and symbol resolution
-│   ├── VppDriver.csproj           Legacy csproj + packages.config
-│   └── smoke_mcp.py               MCP transport smoke test
+│   └── VppDriver.csproj           Legacy csproj + packages.config
 ├── vpro_doc/
 │   ├── build_kb_all.py            Knowledge-base build script
 │   └── mcp_vpro_walkthrough.py    Earlier Python KB MCP server (the driver's query logic was ported from it)

@@ -328,14 +328,20 @@ VppEasyBuilder/
 ├── assets/skills/visionpro-expert/skill.md   Copilot 智能体配置头(规则来自驱动)
 ├── docs/copilot-integration.md    Copilot 接入说明
 ├── tests/CopilotIntegration/      集成回归测试
+├── tests/LiveCases/               真实模型回归用例(消耗额度)
 ├── test.vpp                       示例工程
 └── VppEasyBuilder.csproj          构建后自动复制驱动;检测输出目录里多余的 Cognex DLL
 
 Cognex-VisionPro-AGI/
 ├── VppDriver/
-│   ├── Program.cs                 MCP 服务器和工具路由
-│   ├── VppDriver.csproj           旧式 csproj + packages.config
-│   └── smoke_mcp.py               MCP 传输层冒烟测试
+│   ├── Program.cs                 入口、MCP 循环和工具分发
+│   ├── McpTools.cs                tools/list 的工具定义
+│   ├── PropertyAccess.cs          属性路径、取值、类型解析、读写
+│   ├── ProjectEditing.cs          直接编辑(工具、端口、连线、方法)
+│   ├── ScriptSupport.cs           脚本读取、注入、编译、模板
+│   ├── ToolInspector.cs           vpp_inspect:关键参数和 Help ID
+│   ├── ReviewedChange.cs、ReviewedSetting.cs   提案、隔离暂存和各类审阅修改
+│   └── VppDriver.csproj           旧式 csproj + packages.config
 ├── vpro_doc/
 │   ├── build_kb_all.py            知识库构建脚本
 │   └── mcp_vpro_walkthrough.py    早期 Python 版知识库 MCP 服务器(驱动的查询逻辑由它移植而来)
