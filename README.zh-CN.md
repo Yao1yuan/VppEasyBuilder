@@ -79,7 +79,7 @@
 
 - **前端和驱动是独立进程。** CLI 以 `--review` 启动只读驱动，工程师确认后另启 `--stage` 进程生成副本。
 - **每个对话一个进程。** 程序保持一个 `copilot --acp` 进程和会话。Copilot 为每个会话只启动一次驱动，`.vpp` 在第一次工程操作时加载，后续消息直接复用。重置、打开其他 VPP、保存、撤销或文件被外部修改时，会结束会话和驱动。
-- **工具权限。** 仅开放三个只读文件工具和 `review-tools.json` 的九项操作。聊天不能批准写回。
+- **工具权限。** 仅开放三个只读文件工具和 `review-tools.json` 的十一项操作。聊天不能批准写回。
 
 ---
 
@@ -105,7 +105,7 @@
 5. **智能体调用工具**(典型序列):
    - `vpp_load_file(file_path)` → 反序列化并建立工具索引
    - `vpp_snapshot()` → 获取版本、工具 ID、端子、连线和坐标空间
-   - `vpp_get_property(tool_id, ".")` 和 `kb_resolve` / `kb_open` → 核对数据和含义
+   - `vpp_inspect(tool_id)` → 一次拿到分割、测量项、连通性、输入图像和连线;对返回的 `help_id` 用 `kb_resolve` / `kb_open` → 核对含义
    - `vpp_plan_change` → 提交 `revision`、`tool_id`、`selected_space`、`comparison: "gte"` 和 `minimum_area: 50`。使用 `RunTimeMeasures`，不改变用于连通域清理的 `ConnectivityMinPixels`。
 6. **流式显示**:`CopilotTurn` 解析 ACP `session/update`:`agent_message_chunk`(按 `messageId` 归组)、`tool_call` 和 `tool_call_update`。`session/prompt` 的返回值给出结束原因。权限请求一律拒绝，允许的操作不会请求权限。
 7. **审阅**：离线试运行后对比数量、面积和同帧记录图。确认保存时才写回并保留备份，若文件未再次修改，可撤销上次保存。
@@ -182,6 +182,7 @@
 |---|---|---|
 | 加载与浏览 | `vpp_load_file` | 反序列化 `.vpp`,建立工具索引 |
 | | `vpp_list_tools` | 列出所有工具 `{ key, type, is_root, original_name }` |
+| 工具概览 | `vpp_inspect` | 一次返回一个工具的关键参数、路径、Help ID 和文档写明的模式依赖(`depends_on`/`active`),不运行 |
 | 属性读写 | `vpp_get_property` | 读取值,或展开对象结构(`path="."` 表示对象本身) |
 | | `vpp_set_property` | 写入值(自动处理枚举和类型转换) |
 | | `vpp_invoke_method` | 调用工具或子对象上的方法 |

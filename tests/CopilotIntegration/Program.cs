@@ -216,7 +216,7 @@ class Program
             try { McpConfig.Write(config, testDriver, testProject, proposal); } catch (InvalidDataException) { rejected = true; }
             Check(rejected, "never grant direct method invocation in review mode");
             File.WriteAllText(manifest, JsonConvert.SerializeObject(new[] { "vpp_load_file", "vpp_list_tools", "vpp_snapshot",
-                "vpp_get_property", "vpp_extract_script", "vpp_plan_change", "kb_search", "kb_open", "kb_resolve", "kb_members" }));
+                "vpp_inspect", "vpp_get_property", "vpp_extract_script", "vpp_plan_change", "kb_search", "kb_open", "kb_resolve", "kb_members" }));
             McpConfig.Write(config, testDriver, testProject, proposal);
             var agent = JObject.Parse(File.ReadAllText(config));
             Check(agent["mcpServers"]?[McpConfig.ServerName]?["command"]?.ToString() == testDriver, "MCP executable preserved");
@@ -235,6 +235,37 @@ class Program
                 string cli = CopilotCli.ResolveExecutable(args.Skip(1).FirstOrDefault(a => a.EndsWith(".exe"))) ?? throw new FileNotFoundException("copilot.exe");
                 var liveModels = CopilotCli.ListModelsAsync(cli).GetAwaiter().GetResult();
                 Check(liveModels.Count > 0, "real model list uses production parser");
+                int ask = Array.IndexOf(args, "--ask");
+                if (ask >= 0 && ask + 1 < args.Length)
+                {
+                    // One real question with the shipped profile and full tool list on a copy of a
+                    // sample project, the same prompt prefix as the app. Read-only review mode.
+                    string driver = Path.GetFullPath(Path.Combine("bin", "x64", "Debug", "net48", "driver", "VppDriver.exe"));
+                    int sampleArg = Array.IndexOf(args, "--sample");
+                    string sample = sampleArg >= 0 && sampleArg + 1 < args.Length ? args[sampleArg + 1]
+                        : @"C:\Program Files\Cognex\VisionPro\Samples\QuickBuild\Count holes using ToolBlocks_Job_9000.vpp";
+                    string copy = Path.Combine(AppPaths.Workspace, Path.GetFileName(sample));
+                    File.Copy(sample, copy, true);
+                    McpConfig.Write(config, driver, copy, proposal);
+                    using var session = CopilotSession.StartAsync(cli, "", copy, proposal, Console.WriteLine).GetAwaiter().GetResult();
+                    var calls = new System.Collections.Generic.List<string>();
+                    var turn = new CopilotTurn();
+                    string answer = "";
+                    turn.TextChanged += s => answer = s;
+                    turn.Log += line => { if (line.StartsWith("[Error]")) Console.WriteLine("   " + line); };
+                    session.Update += u =>
+                    {
+                        if ((string?)u["sessionUpdate"] == "tool_call")
+                            calls.Add(u["title"] + " " + (u["rawInput"]?.ToString(Formatting.None) ?? ""));
+                        turn.Accept(u);
+                    };
+                    var watch = Stopwatch.StartNew();
+                    turn.Finish(session.PromptAsync($"[Context] Current VPP file: {copy}\n\n[User request] {args[ask + 1]}").GetAwaiter().GetResult());
+                    Console.WriteLine($"=== {watch.Elapsed.TotalSeconds:F0} s, {calls.Count} tool calls, failed={turn.Failed}");
+                    foreach (string call in calls) Console.WriteLine("  " + call);
+                    Console.WriteLine("=== answer\n" + answer);
+                    return turn.Failed ? 1 : 0;
+                }
                 if (args.Contains("--live"))
                 {
                     // --models a,b picks the models (e.g. ones the account has quota for). Otherwise use

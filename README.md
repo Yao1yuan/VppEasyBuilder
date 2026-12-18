@@ -80,7 +80,7 @@ The system consists of two sibling repositories:
 
 - **Separate processes.** Copilot starts the driver with `--review <project> <proposal.json>`. An explicit desktop action starts a separate `--stage` worker. Only the desktop replaces the project.
 - **One process per conversation.** The app keeps one `copilot --acp` process and session open. Copilot starts the driver once per session, so the `.vpp` is loaded on the first operation and reused by later messages. Resetting, opening another VPP, saving, undoing or an external change ends the session and its driver.
-- **Tool access.** Three file readers and the nine operations in `review-tools.json` are allowed. Both sides reject direct editing and running in review mode.
+- **Tool access.** Three file readers and the eleven operations in `review-tools.json` are allowed. Both sides reject direct editing and running in review mode.
 
 ---
 
@@ -106,7 +106,7 @@ Example: *"Set the Blob tool's minimum area to 50."*
 5. **Tool calls** (typical sequence):
    - `vpp_load_file(file_path)` → deserialize and build the tool index
    - `vpp_snapshot()` → get scoped IDs, revision, terminals, bindings and selected space
-   - `vpp_get_property(tool_id, ".")` and `kb_resolve` / `kb_open` → inspect and verify area semantics
+   - `vpp_inspect(tool_id)` → segmentation, measures, connectivity, input image and bindings in one call; `kb_resolve` / `kb_open` on the returned `help_id` → verify area semantics
    - `vpp_plan_change` → submit `revision`, `tool_id`, `selected_space`, `comparison: "gte"` and `minimum_area: 50`. The proposal targets `RunTimeMeasures`. `ConnectivityMinPixels` governs cleanup, not area filtering.
 6. **Streaming** — `CopilotTurn` handles ACP `session/update`: `agent_message_chunk` (grouped by `messageId`), `tool_call` and `tool_call_update`. The `session/prompt` reply carries the stop reason. Permission requests are refused; the allowed operations never ask.
 7. **Review** — select **Run offline trial**. Compare counts, areas and the recorded frame. **Save** checks both fingerprints, replaces the file with a backup, and reloads once. **Undo** checks for intervening edits. Cancel or reset discards an unsaved trial.
@@ -184,6 +184,7 @@ The table includes standalone operations. `--review` exposes only load, list, sn
 | Load & browse | `vpp_load_file` | Deserialize a `.vpp` and build the tool index |
 | | `vpp_list_tools` | List all tools as `{ key, type, is_root, original_name }` |
 | | `vpp_snapshot` | Revision-scoped hierarchy, connections, script hosts, Blob settings and versions |
+| | `vpp_inspect` | One tool's key settings with paths, Help IDs and documented mode dependencies (`depends_on`/`active`); no run |
 | | `vpp_plan_change` | Propose an inclusive (`gte`) or strict (`gt`) area minimum |
 | Properties | `vpp_get_property` | Read a value or dump an object's structure (`path="."` = the object itself) |
 | | `vpp_set_property` | Write a value (enum parsing and type conversion handled) |

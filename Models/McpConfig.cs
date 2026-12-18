@@ -13,7 +13,7 @@ namespace VppEasyBuilder
         // Only expose the driver operations supported by this frontend, not future MCP additions.
         private static readonly string[] Supported =
         {
-            "vpp_load_file", "vpp_list_tools", "vpp_snapshot", "vpp_get_property",
+            "vpp_load_file", "vpp_list_tools", "vpp_snapshot", "vpp_inspect", "vpp_get_property",
             "vpp_extract_script", "vpp_plan_change", "kb_search", "kb_open", "kb_resolve", "kb_members"
         };
 
