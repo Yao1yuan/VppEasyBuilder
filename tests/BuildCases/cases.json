@@ -1,0 +1,31 @@
+{
+  "_comment": "Build-from-scratch cases from VisionPro 9.6 QuickBuild samples. Each starts from an empty ToolBlock 'Task' with one ICogImage input holding image 0 of the database. 'expected' is what the images show (checked by eye); 'sample' is what the original QuickBuild job reports, which is not always right. 'tolerance' is relative.",
+  "pads": {
+    "sample": "Caliper_Counter_Demo_Job.vpp",
+    "idb": "Caliper_Counter_Demo.idb",
+    "outputs": [ "PadCount" ],
+    "expected": { "PadCount": [ 12, 20, 20, 12, 8 ] },
+    "expected_source": "original sample (Caliper), not counted by eye",
+    "sample_outputs": { "PadCount": [ 12, 20, 20, 12, 8 ] },
+    "prompt": "Project: {vpp}. It contains only an empty CogToolBlock named \"Task\" with one input terminal \"InputImage\" (ICogImage) that holds the first image of the series. The whole series is the image database {idb}; PNG copies for viewing are in images/. Each image is a side view of a stack of white cosmetic pads; the stack position, spread and pad count vary between images. Build inside \"Task\" a vision application that counts the pads in the stack, and add an output terminal \"PadCount\" (System.Int32) that holds the count after a run. Verify it on the whole series, then report the configuration and the count per image. The finished project must work on all images when only InputImage is changed."
+  },
+  "pmblob": {
+    "sample": "PMAlignFixturingBlobRegionAndResults_Job.vpp",
+    "idb": "pmSample.idb",
+    "outputs": [ "BlobCount", "LargestArea" ],
+    "expected": { "BlobCount": [ 3, 3, 3, 3 ], "LargestArea": [ 884.9, 880.8, 871.9, 873.8 ] },
+    "tolerance": { "LargestArea": 0.1 },
+    "expected_source": "three features visible on every image; areas from the original sample",
+    "sample_outputs": { "BlobCount": [ 3, 3, 3, 3 ], "LargestArea": [ 884.9, 880.8, 871.9, 873.8 ] },
+    "prompt": "Project: {vpp}. It contains only an empty CogToolBlock named \"Task\" with one input terminal \"InputImage\" (ICogImage) that holds the first image of the series. The whole series is the image database {idb}; PNG copies for viewing are in images/. The images show a test card with several shapes; between images the card moves and rotates. The part of interest is the grey oval with two dark round holes and a dark elongated tab next to it. Build inside \"Task\" an application that locates this oval part in every image and then finds the three dark features of that part (the two holes and the tab) in the part's own coordinate system, so that the inspection follows the part. Add output terminals \"BlobCount\" (System.Int32, number of dark features found on the part) and \"LargestArea\" (System.Double, area of the largest feature). Verify it on the whole series and report the configuration and the results per image. It must work on all images when only InputImage is changed."
+  },
+  "holes": {
+    "sample": "Count holes using ToolBlocks_Job_9000.vpp",
+    "idb": "Fixture_Measurement_Demo.idb",
+    "outputs": [ "NumHolesFound", "NumSmallHoles", "NumBigHoles" ],
+    "expected": { "NumHolesFound": [ 4, 3, 2, 4, 4, 3 ], "NumSmallHoles": [ 2, 1, 0, 2, 2, 1 ], "NumBigHoles": [ 2, 2, 2, 2, 2, 2 ] },
+    "expected_source": "counted by eye: image 1 and 5 show only one ear, image 2 none; images 3 and 4 show both small holes",
+    "sample_outputs": { "NumHolesFound": [ 4, 4, 2, 3, 3, 4 ], "NumSmallHoles": [ 2, 2, 0, 1, 1, 2 ], "NumBigHoles": [ 2, 2, 2, 2, 2, 2 ] },
+    "prompt": "Project: {vpp}. It contains only an empty CogToolBlock named \"Task\" with one input terminal \"InputImage\" (ICogImage) that holds the first image of the series. The whole series is the image database {idb}; PNG copies for viewing are in images/. The images show a stamped metal bracket on a dark background; position, rotation and scale change, and parts of the bracket may leave the image. The bracket has two small holes (in the upper ears) and two large holes (in the body). Build inside \"Task\" an application that locates the bracket, counts the small holes and the large holes separately in the bracket's coordinate system, and merges them into one result: output terminal \"NumHolesFound\" (System.Int32, total holes visible in the image), plus \"NumSmallHoles\" and \"NumBigHoles\" (System.Int32). Verify it on the whole series and report the configuration and the results per image. It must work on all images when only InputImage is changed; holes outside the image must not be counted."
+  }
+}
