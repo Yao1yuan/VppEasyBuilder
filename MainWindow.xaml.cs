@@ -370,7 +370,10 @@ namespace VppEasyBuilder
         {
             if (_vppRoot == null) return;
 
-            string baseName = _vppRoot.GetType().Name;
+            // A single CogJob has no standalone editor: CogJobEdit is hosted by CogJobManagerEdit and
+            // hangs the UI thread on its own. Edit the job's vision tool (CogToolGroup/CogToolBlock).
+            object subject = _vppRoot is CogJob rootJob && rootJob.VisionTool != null ? rootJob.VisionTool : _vppRoot;
+            string baseName = subject.GetType().Name;
             string[] candidates = { baseName + "EditV2", baseName + "Edit" };
             Type editorType = null;
             string editorTypeName = candidates[0];
@@ -418,13 +421,13 @@ namespace VppEasyBuilder
                 // re-assigning Subject on the already-realized editor avoids that COM churn.
                 if (_vppEditor != null && _vppEditor.GetType() == editorType && subjectProp != null)
                 {
-                    subjectProp.SetValue(_vppEditor, _vppRoot);
+                    subjectProp.SetValue(_vppEditor, subject);
                     LogToUI($"[System] {Pick("Reloaded", "Neu geladen")}: {_vppRoot.GetType().Name} · {editorType.Name}");
                     return;
                 }
 
                 var editor = (System.Windows.Forms.Control)Activator.CreateInstance(editorType);
-                if (subjectProp != null) subjectProp.SetValue(editor, _vppRoot);
+                if (subjectProp != null) subjectProp.SetValue(editor, subject);
 
                 // Dispose the previous editor before swapping; otherwise each VPP switch leaks a
                 // WinForms control (and its bound, now-stale tool graph).
