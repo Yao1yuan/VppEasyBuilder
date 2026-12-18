@@ -158,7 +158,7 @@ namespace VppEasyBuilder
                 _undo = review.Commit();
                 LogToUI("[System] " + Pick("Saved. Backup: ", "Gespeichert. Sicherung: ") + _undo.Backup);
                 DiscardReview(refresh: false);
-                _sessionId = null;
+                ResetCopilot();
                 if (LoadVppFile()) ShowRecords(trialRecords);
             }
             catch (Exception ex)
@@ -194,7 +194,7 @@ namespace VppEasyBuilder
                 EnsureEditorClean();
                 undo.Restore(_vppFilePath);
                 _undo = null;
-                _sessionId = null;
+                ResetCopilot();
                 BtnUndo.IsEnabled = false;
                 if (LoadVppFile()) LogToUI("[System] " + Pick("Previous version restored.", "Vorherige Version wiederhergestellt."));
             }

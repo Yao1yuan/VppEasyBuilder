@@ -85,18 +85,6 @@ namespace VppEasyBuilder
             catch (IOException) { } // No console attached (GUI start): the ANSI default has no preamble.
         }
 
-        public static string ChatArguments(string model, string? sessionId)
-        {
-            // A piped prompt selects non-interactive mode and keeps user text off the command line.
-            string args = "--output-format json --stream on --no-color --no-ask-user --disable-builtin-mcps"
-                + " --sync-session=off --agent " + McpConfig.AgentName
-                + " --additional-mcp-config " + Quote("@" + AppPaths.McpConfigFile)
-                + " --allow-tool " + McpConfig.ToolPermissions + " --deny-tool shell write";
-            if (!string.IsNullOrWhiteSpace(model)) args += " --model " + Quote(model);
-            if (!string.IsNullOrWhiteSpace(sessionId)) args += " --resume " + Quote(sessionId!);
-            return args;
-        }
-
         // Copilot exposes the signed-in account's model catalog on ACP session/new.
         public static async Task<IReadOnlyList<string>> ListModelsAsync(string? path)
         {

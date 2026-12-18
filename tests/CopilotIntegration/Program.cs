@@ -66,40 +66,26 @@ class Program
             foreach (string line in errors.Result.Split('\n').Where(l => l.StartsWith("[Load]"))) Console.WriteLine(line);
         }
     }
-    static (string SessionId, string Text, string Events) RunAuthenticatedChat(string cli, string model, string? session, string prompt)
+    // One prompt on a long-lived session through the production ACP client and turn reader.
+    static (string Text, string Log) RunTurn(CopilotSession session, string prompt)
     {
-        using (var p = new Process { StartInfo = CopilotCli.StartInfo(cli, CopilotCli.ChatArguments(model, session)) })
+        var turn = new CopilotTurn();
+        string text = "", log = "";
+        turn.TextChanged += value => text = value;
+        turn.Log += line => { log += line + Environment.NewLine; Console.WriteLine(line); };
+        session.Update += turn.Accept;
+        try
         {
-            p.Start();
-            var output = p.StandardOutput.ReadToEndAsync();
-            var errors = p.StandardError.ReadToEndAsync();
-            using (var writer = new StreamWriter(p.StandardInput.BaseStream, new UTF8Encoding(false))) writer.WriteLine(prompt);
-            if (!p.WaitForExit(120000))
-            {
-                using (var killer = Process.Start(new ProcessStartInfo("taskkill", "/F /T /PID " + p.Id)
-                    { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true }))
-                    killer.WaitForExit(10000);
-                throw new TimeoutException("Authenticated Copilot turn timed out");
-            }
-            var reader = new CopilotStreamReader();
-            string text = "";
-            reader.TextChanged += value => text = value;
-            reader.Log += Console.WriteLine;
-            string events = output.Result;
-            foreach (var line in events.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
-                reader.Accept(line);
-            Console.WriteLine("Copilot model=" + model + "; exit=" + p.ExitCode + "; text=" + text);
-            if (errors.Result.Length > 0) Console.WriteLine(errors.Result);
-            Check(p.ExitCode == 0 && reader.Finished && !reader.Failed && reader.SessionId != null, "authenticated turn completes through production JSONL parser");
-            var envelopes = events.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)
-                .Where(l => l.StartsWith("{")).Select(JObject.Parse).ToArray();
-            Check(!envelopes.Any(e => (string?)e["type"] == "tool.execution_complete" && (bool?)e["data"]?["success"] != true), "tool calls report no failures");
-            string? actual = envelopes.Where(e => (string?)e["type"] == "assistant.message").Select(e => (string?)e["data"]?["model"]).LastOrDefault(m => m != null);
-            if (model == "auto") Console.WriteLine("Copilot auto selected model: " + (actual ?? "(not reported)"));
-            else Check(actual == model, "Copilot confirms requested model");
-            return (reader.SessionId!, text, events);
+            var reply = session.PromptAsync(prompt);
+            if (!reply.Wait(240000)) throw new TimeoutException("Authenticated Copilot turn timed out");
+            turn.Finish(reply.Result);
         }
+        finally { session.Update -= turn.Accept; }
+        Console.WriteLine("Copilot model=" + session.Model + "; text=" + text);
+        Check(turn.Finished && !turn.Failed && !log.Contains("[Error]"), "authenticated turn completes through production ACP reader without tool failures");
+        return (text, log);
     }
+    static int[] DriverIds() => Process.GetProcessesByName("VppDriver").Select(p => p.Id).OrderBy(i => i).ToArray();
     static void Check(bool ok, string name)
     {
         if (!ok) throw new Exception("FAIL: " + name);
@@ -124,10 +110,10 @@ class Program
         {
             CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo("de-DE");
             Check(change.Summary().Contains("Fläche > 50,5"), "German decimal comma and strict comparison");
-            var german = new CopilotStreamReader();
+            var german = new CopilotTurn();
             string log = "";
             german.Log += s => log += s;
-            german.Accept("{type:'tool.execution_complete',data:{toolName:'vpp_snapshot',success:true}}");
+            german.Accept(JObject.Parse("{sessionUpdate:'tool_call_update',toolCallId:'x',title:'vpp_snapshot',status:'completed'}"));
             Check(log.Contains("vpp_snapshot: abgeschlossen"), "German UI retains the exact tool ID");
             CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo("en-US");
             Check(change.Summary().Contains("Area > 50.5"), "English decimal point and strict comparison");
@@ -268,68 +254,77 @@ class Program
                     // Exercise the shipped tool policy without submitting project instructions or a VPP.
                     File.WriteAllText(profile, "---\n" + header + "\n---\nUse only vpp_list_tools for the read-only check. Never load a file.");
                     string marker = "VPP-" + Guid.NewGuid().ToString("N").Substring(0, 8);
-                    var first = RunAuthenticatedChat(cli, models[0], null,
-                        "Read-only integration check. Remember the token " + marker + ". Call the vpp_list_tools MCP tool exactly once. Do not load, edit, or run any VPP file. Then reply with the token and a short summary of the tool result.");
-                    Check(first.Events.Split('\n').Any(line => line.Contains("tool.execution_start") && line.Contains("vpp_list_tools")), "real model invokes VisionPro MCP tool");
-                    var resumed = RunAuthenticatedChat(cli, models.Last(), first.SessionId,
-                        "Without calling tools, reply with only the exact token I asked you to remember in my previous message.");
-                    Check(resumed.SessionId == first.SessionId && resumed.Text.Contains(marker),
-                        models.Length > 1 ? "different model resumes same session and preserves context" : "resumed session preserves context");
+                    // The review driver loads its pinned project on the first operation.
+                    int sampleArg = Array.IndexOf(args, "--sample");
+                    string sample = sampleArg >= 0 && sampleArg + 1 < args.Length ? args[sampleArg + 1]
+                        : @"C:\Program Files\Cognex\VisionPro\Samples\QuickBuild\Count holes using ToolBlocks_Job_9000.vpp";
+                    File.Copy(sample, testProject, true);
+                    var before = DriverIds();
+                    using (var session = CopilotSession.StartAsync(cli, models[0], testProject, proposal, Console.WriteLine).GetAwaiter().GetResult())
+                    {
+                        var first = RunTurn(session, "Read-only integration check. Remember the token " + marker + ". Call the vpp_list_tools MCP tool exactly once. Do not load, edit, or run any VPP file. Then reply with the token and a short summary of the tool result.");
+                        Check(first.Log.Contains("vpp_list_tools: completed"), "real model invokes VisionPro MCP tool");
+                        var running = DriverIds().Except(before).ToArray();
+                        Check(running.Length == 1, "the session runs one VisionPro driver");
+                        if (models.Length > 1) session.SetModelAsync(models.Last()).GetAwaiter().GetResult();
+                        var second = RunTurn(session, "Call vpp_list_tools exactly once more, then reply with only the exact token I asked you to remember in my previous message.");
+                        Check(second.Text.Contains(marker), models.Length > 1 ? "different model continues the same session" : "second message keeps the session context");
+                        Check(second.Log.Contains("vpp_list_tools: completed") && DriverIds().Except(before).SequenceEqual(running),
+                            "second message reuses the same driver process");
+                    }
+                    System.Threading.Thread.Sleep(1000);
+                    Check(!DriverIds().Except(before).Any(), "closing the session ends its driver");
                 }
             }
-            string command = CopilotCli.ChatArguments("model-b", "sess_123");
-            Check(command.Contains("--model \"model-b\"") && command.Contains("--resume \"sess_123\"") && !command.Contains("--allow-all"), "model switch and explicit resume");
-            Check(!CopilotCli.ChatArguments("", null).Contains("--resume"), "reset starts fresh session");
-            var reader = new CopilotStreamReader();
+            string command = CopilotSession.Arguments("model-b");
+            Check(command.StartsWith("--acp ") && command.Contains("--model \"model-b\"") && command.Contains("--agent " + McpConfig.AgentName)
+                && command.Contains("--deny-tool shell write") && !command.Contains("--allow-all") && !command.Contains("--resume"),
+                "long-lived ACP session keeps the review tool policy");
+            Check(!CopilotSession.Arguments("").Contains("--model"), "CLI default model");
+            // Shapes recorded from Copilot CLI 1.0.128 in ACP mode.
+            var reader = new CopilotTurn();
             string text = "", log = "";
             reader.TextChanged += s => text = s;
-            reader.Log += s => log += s;
-            reader.Accept("{type:'session.start',data:{sessionId:'sess_123'}}");
-            reader.Accept("{type:'assistant.message_delta',data:{deltaContent:'你好'}}");
-            reader.Accept("{type:'assistant.message_delta',data:{deltaContent:'世界'}}");
-            Check(text == "你好世界" && reader.SessionId == "sess_123", "text chunks and early session capture");
-            reader.Accept("{type:'tool.execution_complete',data:{toolCallId:'t1',success:false}}");
-            Check(log.Contains("failed"), "tool failure visible");
-            reader.Accept("{type:'assistant.message',data:{content:'你好世界'}}");
-            reader.Accept("{type:'assistant.message',data:{content:'完成'}}");
-            reader.Accept("{type:'result',sessionId:'sess_123',exitCode:0}");
-            Check(reader.Finished && !reader.Failed && text == "你好世界" + Environment.NewLine + "完成", "full messages without duplicate deltas");
-            // Recorded order from gpt-6-luna: the answer streams under one ID, an empty reasoning-only
-            // message with another ID closes in between, then the full answer arrives.
-            var interleaved = new CopilotStreamReader();
-            string shown = "";
-            interleaved.TextChanged += s => shown = s;
-            interleaved.Accept("{type:'assistant.message_start',data:{messageId:'answer',phase:'final_answer'}}");
-            interleaved.Accept("{type:'assistant.message_delta',data:{messageId:'answer',deltaContent:'Use '}}");
-            interleaved.Accept("{type:'assistant.message_delta',data:{messageId:'answer',deltaContent:'Results'}}");
-            interleaved.Accept("{type:'assistant.message',data:{messageId:'reasoning',content:''}}");
-            interleaved.Accept("{type:'assistant.message',data:{messageId:'answer',content:'Use Results.'}}");
-            interleaved.Accept("{type:'result',exitCode:0}");
-            Check(shown == "Use Results.", "an interleaved empty message does not duplicate the answer");
-            var error = new CopilotStreamReader();
-            error.Accept("{type:'session.error',data:{message:'Not logged in'}}");
-            error.Accept("{type:'result',exitCode:0}");
-            Check(error.Failed && error.Finished, "completion does not mask a session error");
-            var driverError = new CopilotStreamReader();
-            driverError.Accept("{type:'session.mcp_servers_loaded',data:{servers:[{name:'vpro-expert',status:'failed',error:'unavailable'}]}}");
-            driverError.Accept("{type:'result',exitCode:0}");
-            Check(driverError.Failed, "a failed VisionPro connection cannot be reported as success");
-            var timeout = new CopilotStreamReader();
+            reader.Log += s => log += s + Environment.NewLine;
+            reader.Accept(JObject.Parse("{sessionUpdate:'agent_message_chunk',messageId:'m1',content:{type:'text',text:'你好'}}"));
+            reader.Accept(JObject.Parse("{sessionUpdate:'agent_message_chunk',messageId:'m1',content:{type:'text',text:'世界'}}"));
+            Check(text == "你好世界", "text chunks of one message join");
+            reader.Accept(JObject.Parse("{sessionUpdate:'agent_thought_chunk',content:{type:'text',text:'thinking'}}"));
+            reader.Accept(JObject.Parse("{sessionUpdate:'agent_message_chunk',messageId:'m2',content:{type:'text',text:'完成'}}"));
+            reader.Accept(JObject.Parse("{sessionUpdate:'agent_message_chunk',messageId:'m1',content:{type:'text',text:'!'}}"));
+            Check(text == "你好世界!" + Environment.NewLine + "完成", "chunks are grouped by message ID; reasoning is hidden");
+            reader.Finish("end_turn");
+            Check(reader.Finished && !reader.Failed && !reader.Cancelled, "end_turn completes the turn");
+            var cancelled = new CopilotTurn();
+            cancelled.Finish("cancelled");
+            Check(cancelled.Cancelled && !cancelled.Failed, "a stopped turn is not reported as failure");
+            var refused = new CopilotTurn();
+            string refusal = "";
+            refused.Log += s => refusal += s;
+            refused.Finish("max_turn_requests");
+            Check(refused.Failed && refusal.Contains("max_turn_requests"), "an early stop reason is visible and fails the turn");
+            var timeout = new CopilotTurn();
             string toolLog = "";
             timeout.Log += line => toolLog += line + Environment.NewLine;
-            timeout.Accept("{type:'tool.execution_start',data:{toolCallId:'load',toolName:'vpro-expert-vpp_load_file'}}");
-            timeout.Accept("{type:'tool.execution_start',data:{toolCallId:'list',toolName:'vpro-expert-vpp_list_tools'}}");
-            timeout.Accept("{type:'tool.execution_complete',data:{toolCallId:'list',success:true}}");
-            timeout.Accept("{type:'tool.execution_complete',data:{toolCallId:'load',success:false,error:{message:'MCP error -32001: Request timed out'}}}");
-            timeout.Accept("{type:'result',exitCode:0}");
+            timeout.Accept(JObject.Parse("{sessionUpdate:'tool_call',toolCallId:'load',title:'vpro-expert-vpp_load_file',kind:'read',status:'pending',rawInput:{}}"));
+            timeout.Accept(JObject.Parse("{sessionUpdate:'tool_call',toolCallId:'list',title:'vpro-expert-vpp_list_tools',kind:'read',status:'pending',rawInput:{}}"));
+            timeout.Accept(JObject.Parse("{sessionUpdate:'tool_call_update',toolCallId:'list',status:'in_progress'}"));
+            timeout.Accept(JObject.Parse("{sessionUpdate:'tool_call_update',toolCallId:'list',status:'completed',content:[{type:'content',content:{type:'text',text:'[]'}}]}"));
+            timeout.Accept(JObject.Parse("{sessionUpdate:'tool_call_update',toolCallId:'load',status:'failed',rawOutput:{message:\"MCP server 'vpro-expert': MCP error -32001: Request timed out\",code:'failure'}}"));
+            timeout.Finish("end_turn");
             Check(toolLog.Contains("vpp_list_tools: completed (") && toolLog.Contains("vpp_load_file: failed (")
                 && toolLog.Contains("-32001"), "out-of-order tool completions retain names, durations and the driver error");
-            Check(timeout.DriverTimedOut && timeout.Failed && timeout.Finished, "CLI success cannot mask a VisionPro timeout");
-            var other = new CopilotStreamReader();
-            other.Accept("{type:'tool.execution_complete',data:{toolName:'view',success:false,error:{message:'Request timed out'}}}");
+            Check(timeout.DriverTimedOut && timeout.Failed && timeout.Finished, "end_turn cannot mask a VisionPro timeout");
+            var failure = new CopilotTurn();
+            string failureLog = "";
+            failure.Log += s => failureLog += s;
+            failure.Accept(JObject.Parse("{sessionUpdate:'tool_call',toolCallId:'p',title:'vpro-expert-vpp_get_property',status:'pending'}"));
+            failure.Accept(JObject.Parse("{sessionUpdate:'tool_call_update',toolCallId:'p',status:'failed',rawOutput:{message:\"MCP server 'vpro-expert': Tool 'x' not found.\",code:'failure'}}"));
+            Check(failureLog.Contains("vpp_get_property: failed") && failureLog.Contains("Tool 'x' not found") && !failure.DriverTimedOut,
+                "tool failure shows the driver message");
+            var other = new CopilotTurn();
+            other.Accept(JObject.Parse("{sessionUpdate:'tool_call_update',toolCallId:'v',title:'view',status:'failed',rawOutput:{message:'Request timed out'}}"));
             Check(!other.DriverTimedOut, "unrelated timeouts are not attributed to VisionPro");
-            reader.Accept("non-json diagnostic");
-            Check(log.Contains("non-json diagnostic"), "non-JSON diagnostic is visible");
             Console.WriteLine($"{checks} checks passed.");
             return 0;
         }

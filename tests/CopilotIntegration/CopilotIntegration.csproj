@@ -6,7 +6,8 @@
   <ItemGroup>
     <PackageReference Include="Newtonsoft.Json" Version="13.0.4" />
     <Compile Include="../../Models/CopilotCli.cs" Link="CopilotCli.cs" />
-    <Compile Include="../../Models/CopilotStreamReader.cs" Link="CopilotStreamReader.cs" />
+    <Compile Include="../../Models/CopilotSession.cs" Link="CopilotSession.cs" />
+    <Compile Include="../../Models/CopilotTurn.cs" Link="CopilotTurn.cs" />
     <Content Include="../../assets/skills/visionpro-expert/skill.md" Link="skill.md" CopyToOutputDirectory="PreserveNewest" />
     <Compile Include="../../Models/McpConfig.cs" Link="McpConfig.cs" />
     <Compile Include="..\..\Models\UiText.cs" Link="UiText.cs" />

@@ -53,14 +53,14 @@ The system consists of two sibling repositories:
 │  │ CogToolBlockEditV2     │   │ tool status, stop, reset │   │ annotated PNG export   │    │
 │  └────────────────────────┘   └──────────────────────────┘   └────────────────────────┘    │
 │              ▲                              │                             │                │
-│              │ FileSystemWatcher            │ stdin: UTF-8 prompt         │ PNG path       │
+│              │ FileSystemWatcher            │ ACP over stdio              │ PNG path       │
 │              │                              ▼                             ▼                │
-│   CognexAssemblyResolver        CopilotCli / CopilotStreamReader (JSONL)                  │
+│   CognexAssemblyResolver        CopilotSession / CopilotTurn (ACP)                        │
 └──────────────┬──────────────────────────────┬──────────────────────────────────────────────┘
                │                              │ child process (no shell)
                │                              ▼
                │           ┌──────────────────────────────────────┐
-               │           │ copilot --output-format json         │   <- LLM inference (cloud)
+               │           │ copilot --acp (one per conversation) │   <- LLM inference (cloud)
                │           │ agent: vpp-copilot (generated)       │
                │           └──────────────────────────────────────┘
                │                              │ MCP over stdio (JSON-RPC 2.0 / JSONL)
@@ -79,7 +79,7 @@ The system consists of two sibling repositories:
 **Key design decisions**
 
 - **Separate processes.** Copilot starts the driver with `--review <project> <proposal.json>`. An explicit desktop action starts a separate `--stage` worker. Only the desktop replaces the project.
-- **Every turn is a fresh process.** The driver reloads the `.vpp` from disk. Copilot preserves the conversation with `--resume`.
+- **One process per conversation.** The app keeps one `copilot --acp` process and session open. Copilot starts the driver once per session, so the `.vpp` is loaded on the first operation and reused by later messages. Resetting, opening another VPP, saving, undoing or an external change ends the session and its driver.
 - **Tool access.** Three file readers and the nine operations in `review-tools.json` are allowed. Both sides reject direct editing and running in review mode.
 
 ---
@@ -88,27 +88,27 @@ The system consists of two sibling repositories:
 
 Example: *"Set the Blob tool's minimum area to 50."*
 
-1. **Send** — the user presses Enter. `BtnGenerateRun_Click` checks the Copilot CLI and driver paths and regenerates the agent configuration (`EnsureMcpConfig`).
+1. **Send** — the user presses Enter. `BtnGenerateRun_Click` checks the Copilot CLI and driver paths. If no session is open, `GetSessionAsync` regenerates the agent configuration (`EnsureMcpConfig`) and starts one.
 2. **Add context** — `RunCopilotCommand` prefixes the prompt with the absolute path of the current VPP:
    ```
    [Context] Current VPP file: C:\...\test.vpp
 
    [User request] Set the Blob tool's minimum area to 50
    ```
-3. **Start the CLI** — launched directly via `ProcessStartInfo` (no shell) with the arguments below; the prompt is written to stdin as UTF-8:
+3. **Start the session (first message only)** — `CopilotSession.StartAsync` launches the CLI directly via `ProcessStartInfo` (no shell), then sends ACP `initialize` and `session/new`. It fails if the session does not report `agent = vpp-copilot`:
    ```
-   copilot --output-format json --stream on --no-color --no-ask-user --disable-builtin-mcps
-        --sync-session=off --agent vpp-copilot --additional-mcp-config "@<path-to-vpp-mcp.json>"
-        --allow-tool <per-operation rules> --deny-tool shell write
-        [--model <id>] [--resume <sessionId>]
+   copilot --acp --disable-builtin-mcps --no-ask-user --sync-session=off --agent vpp-copilot
+        --additional-mcp-config "@<path-to-vpp-mcp.json>"
+        --allow-tool <per-operation rules> --deny-tool shell write [--model <id>]
    ```
-4. **MCP handshake** — Copilot starts `VppDriver.exe` and runs `initialize` and `tools/list`. The chat shows the reported MCP status.
+   Every message is an ACP `session/prompt` on this session. A model change is applied with `session/set_config_option`.
+4. **MCP handshake** — Copilot starts `VppDriver.exe` for the session and runs `initialize` and `tools/list`. The driver stays alive until the session ends. The CLI does not report a driver that fails to start; the first tool call then fails.
 5. **Tool calls** (typical sequence):
    - `vpp_load_file(file_path)` → deserialize and build the tool index
    - `vpp_snapshot()` → get scoped IDs, revision, terminals, bindings and selected space
    - `vpp_get_property(tool_id, ".")` and `kb_resolve` / `kb_open` → inspect and verify area semantics
    - `vpp_plan_change` → submit `revision`, `tool_id`, `selected_space`, `comparison: "gte"` and `minimum_area: 50`. The proposal targets `RunTimeMeasures`. `ConnectivityMinPixels` governs cleanup, not area filtering.
-6. **Streaming** — `CopilotStreamReader` handles `assistant.message_delta`, `assistant.message`, `tool.execution_*`, `session.error` and the final `result` with session ID and exit code.
+6. **Streaming** — `CopilotTurn` handles ACP `session/update`: `agent_message_chunk` (grouped by `messageId`), `tool_call` and `tool_call_update`. The `session/prompt` reply carries the stop reason. Permission requests are refused; the allowed operations never ask.
 7. **Review** — select **Run offline trial**. Compare counts, areas and the recorded frame. **Save** checks both fingerprints, replaces the file with a backup, and reloads once. **Undo** checks for intervening edits. Cancel or reset discards an unsaved trial.
 
 ---
@@ -159,12 +159,13 @@ An `AppDomain.AssemblyResolve` handler is registered on the first line of `App.O
 |---|---|
 | `Models/CopilotCli.cs` | Finds `copilot.exe` including npm packages, quotes Windows arguments and lists models via ACP `session/new` |
 | `Models/McpConfig.cs` | Generates the agent profile and local MCP configuration with the same operation list |
-| `Models/CopilotStreamReader.cs` | Reads JSONL text, tool events, errors and `sessionId` |
+| `Models/CopilotSession.cs` | Long-lived ACP connection: start, prompt, cancel, model switch, refuses permission requests |
+| `Models/CopilotTurn.cs` | Turns ACP updates of one prompt into chat text and tool log lines; detects driver timeouts |
 | `Models/AppSettings.cs` / `SettingsWindow` | Persists CLI path, driver path and model in `%LOCALAPPDATA%\VppCopilot\config\settings.json` |
 
-**Sessions** — the app passes the session ID back via `--resume`. Resetting, opening another VPP, changing the CLI or driver path, clearing an explicit model or restarting the app starts a new conversation.
+**Sessions** — one ACP session per conversation, held in memory. Resetting, opening another VPP, saving or undoing a change, an external change to the file, changing the CLI or driver path, clearing an explicit model, a driver timeout or restarting the app ends the session and its driver. A change during a running turn takes effect when the turn ends.
 
-**Stop** — terminates the whole child-process tree. While a request is running, the settings, reset and open-file buttons are disabled.
+**Stop** — sends ACP `session/cancel`. If the turn has not ended after 10 s, the app ends the CLI and driver process tree. While a request is running, the settings, reset and open-file buttons are disabled.
 
 ### 4.3 MCP Driver (VppDriver)
 
@@ -320,7 +321,8 @@ VppEasyBuilder/
 │   ├── CognexAssemblyResolver.cs  VisionPro version tolerance, startup diagnostics
 │   ├── CognexDisplayPrewarmer.cs  COM display pre-warming
 │   ├── CopilotCli.cs              CLI discovery, argument escaping, model list
-│   ├── CopilotStreamReader.cs     JSONL event parser
+│   ├── CopilotSession.cs          Long-lived ACP session
+│   ├── CopilotTurn.cs             ACP update parser for one prompt
 │   ├── McpConfig.cs               Generates the vpp-copilot agent configuration
 │   ├── MarkdownRenderer.cs        Chat Markdown rendering
 │   ├── RecordImageCollector.cs    Run-record tree traversal
@@ -357,7 +359,7 @@ Cognex-VisionPro-AGI/
 | OS | Windows 10/11 x64 |
 | VisionPro | Installed and licensed; developed against 9.6 (assembly version 71.0.0.0) |
 | .NET | .NET Framework 4.8 runtime; building requires .NET SDK 8 and the .NET Framework 4.8 reference assemblies |
-| GitHub Copilot CLI | Install and sign in via `copilot login` (tested with 1.0.127) |
+| GitHub Copilot CLI | Install and sign in via `copilot login` (tested with 1.0.128) |
 | Python (optional) | Only for rebuilding the knowledge base: Python 3.12 + `beautifulsoup4` + `lxml` |
 
 ### Build
@@ -402,7 +404,7 @@ For other layouts, pass `-p:VppDriverOutputDir=<dir>`.
 |---|---|
 | `config\settings.json` | User settings |
 | `workspace\` | GitHub Copilot CLI working directory |
-| `workspace\.github\agents\vpp-copilot.agent.md`, `workspace\vpp-mcp.json` | Agent profile and driver configuration, regenerated before each request |
+| `workspace\.github\agents\vpp-copilot.agent.md`, `workspace\vpp-mcp.json` | Agent profile and driver configuration, regenerated before each new session |
 | `workspace\.vpp_exports\` | Result images exported for the agent |
 | `logs\error.log` | Unhandled-exception log |
 
@@ -412,14 +414,15 @@ For other layouts, pass `-p:VppDriverOutputDir=<dir>`.
 
 ```powershell
 # Frontend regression harness: argument escaping, settings migration, model selection,
-# tool isolation, session IDs, stream event parsing
+# tool isolation, ACP arguments, ACP update parsing
 dotnet run --project tests\CopilotIntegration\CopilotIntegration.csproj
 
 # With a signed-in CLI: list available models (no inference)
 dotnet run --project tests\CopilotIntegration\CopilotIntegration.csproj -- --copilot
 
-# Live inference (uses a small amount of quota): one read-only MCP call, then a different
-# model resumes the same session to verify context preservation
+# Live inference (uses a small amount of quota): two read-only MCP calls in one session.
+# Checks context, that both use the same driver process and that closing ends it.
+# --sample <vpp> selects the project (default: QuickBuild "Count holes" sample).
 dotnet run --project tests\CopilotIntegration\CopilotIntegration.csproj -- --copilot --live
 
 # Driver MCP transport smoke test: handshake, notifications, tool discovery, ping; no VPP changes
@@ -435,9 +438,8 @@ Knowledge-base compatibility was verified with the driver's own SQLite build (3.
 | Limitation | Details |
 |---|---|
 | Windows only | VisionPro itself is Windows-only |
-| VPP reloaded every turn | Each message spawns a new CLI and driver process; large projects pay the load cost every turn |
 | Reviewed edits | One Blob proposal per turn. Undo is available for the last save in this open project; backups stay beside the file. |
-| Sessions not persisted | `sessionId` lives in memory only; restarting the app starts a new session |
+| Sessions not persisted | The session lives in memory only; restarting the app starts a new session and loads the project again |
 | Whole-word KB matching | Searching `caliper` does not match content that only contains `CogCaliperTool` |
 | KB terminology | Agents query in English and translate German or Chinese themselves; `search_terms.json` is only a fallback. |
 | Images require a run | Run records are in-memory state, not stored in the `.vpp`; a freshly loaded project must be run once |

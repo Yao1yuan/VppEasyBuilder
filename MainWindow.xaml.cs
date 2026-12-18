@@ -31,9 +31,10 @@ namespace VppEasyBuilder
         private string _vppFilePath = Path.GetFullPath("test.vpp");
         private FileSystemWatcher _vppWatcher;
         private System.Windows.Threading.DispatcherTimer _watcherDebounce;
-        private Process _aiProcess;
+        private CopilotSession? _copilot;
+        // Set when the project changed during a turn; the session is replaced once the turn ends.
+        private bool _resetPending;
         private bool _isWaitingForResponse;
-        private string? _sessionId;
         private List<CogRecordImage> _records = new List<CogRecordImage>();
         private RecordImageRenderer _renderer;
 
@@ -83,6 +84,8 @@ namespace VppEasyBuilder
                 _closeAfterStop = true;
                 StopAiProcess();
             };
+            // Ends the Copilot CLI and with it the VisionPro driver of the session.
+            Closed += (s, e) => ResetCopilot(force: true, wait: true);
         }
 
         private bool _startupInitDone;
@@ -194,7 +197,7 @@ namespace VppEasyBuilder
                 if (previous.DriverPath != _settings.DriverPath || previous.CopilotPath != _settings.CopilotPath
                     || (!string.IsNullOrEmpty(previous.Model) && string.IsNullOrEmpty(_settings.Model)))
                 {
-                    _sessionId = null;
+                    ResetCopilot();
                     DiscardReview();
                     LogToUI("[System] " + Pick("Session reset after settings change.", "Sitzung nach Änderung der Einstellungen zurückgesetzt."));
                 }
@@ -227,7 +230,7 @@ namespace VppEasyBuilder
         private void BtnResetSession_Click(object sender, RoutedEventArgs e)
         {
             DiscardReview();
-            _sessionId = null;
+            ResetCopilot();
             LogToUI("[System] " + Pick("Session reset.", "Sitzung zurückgesetzt."));
         }
 
@@ -255,7 +258,7 @@ namespace VppEasyBuilder
             SetupFileWatcher();
             UpdateCurrentVppLabel();
 
-            _sessionId = null;
+            ResetCopilot();
             LogToUI("[System] " + Pick("Opened: ", "Geöffnet: ") + _vppFilePath);
         }
 
@@ -473,7 +476,7 @@ namespace VppEasyBuilder
                     DiscardReview();
                     _undo = null;
                     BtnUndo.IsEnabled = false;
-                    _sessionId = null;
+                    ResetCopilot();
                     LogToUI("[System] " + Pick("Reloaded an external change.", "Externe Änderung neu geladen."));
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
@@ -513,7 +516,6 @@ namespace VppEasyBuilder
                 LogToUI("[System Error] " + Pick("Configure Copilot CLI and VppDriver under Model.", "Konfigurieren Sie Copilot CLI und VppDriver unter Modell."));
                 return;
             }
-            if (!EnsureMcpConfig()) return;
             _stopRequested = false;
             _streamingText = null;
             BtnSettings.IsEnabled = false;
@@ -533,20 +535,64 @@ namespace VppEasyBuilder
             await Task.Run(() => RunCopilotCommand(userText));
         }
 
-        private void RunCopilotCommand(string prompt)
+        /// <summary>
+        /// Ends the Copilot session and its driver. The next message starts a new one that loads the
+        /// project again. During a turn this waits until the turn ends unless forced.
+        /// </summary>
+        private void ResetCopilot(bool force = false, bool wait = false)
+        {
+            if (_isWaitingForResponse && !force) { _resetPending = true; return; }
+            _resetPending = false;
+            var old = _copilot;
+            _copilot = null;
+            if (old == null) return;
+            var closing = Task.Run(old.Dispose);
+            if (wait) closing.Wait(8000);
+        }
+
+        // Reuses the session while it is alive and pinned to the current project.
+        private async Task<CopilotSession> GetSessionAsync()
+        {
+            string project = Path.GetFullPath(_vppFilePath);
+            var session = _copilot;
+            if (session != null && (session.HasExited || !string.Equals(session.Project, project, StringComparison.OrdinalIgnoreCase)))
+            {
+                ResetCopilot(force: true);
+                session = null;
+            }
+            if (session != null)
+            {
+                if (!string.IsNullOrEmpty(_settings.Model) && session.Model != _settings.Model)
+                    await session.SetModelAsync(_settings.Model).ConfigureAwait(false);
+                return session;
+            }
+            if (!Dispatcher.Invoke(EnsureMcpConfig))
+                throw new InvalidOperationException(Pick("VisionPro driver configuration failed.", "Konfiguration des VisionPro-Treibers fehlgeschlagen."));
+            LogToUI("[System] " + Pick("Starting Copilot session…", "Copilot-Sitzung wird gestartet…"));
+            session = await CopilotSession.StartAsync(_settings.CopilotPath, _settings.Model, project, _proposalFile, LogToUI).ConfigureAwait(false);
+            _copilot = session;
+            return session;
+        }
+
+        private async Task RunCopilotCommand(string prompt)
         {
             System.Windows.Threading.DispatcherTimer? timer = null;
-            Process? process = null;
-            string proposalFile = _proposalFile;
+            CopilotSession? session = null;
+            CopilotTurn? turn = null;
+            var stopwatch = Stopwatch.StartNew();
             try
             {
-                process = new Process
+                Application.Current.Dispatcher.Invoke(() =>
                 {
-                    StartInfo = CopilotCli.StartInfo(_settings.CopilotPath, CopilotCli.ChatArguments(_settings.Model, _sessionId))
-                };
-                var stream = new CopilotStreamReader();
-                stream.Log += LogToUI;
-                stream.TextChanged += text => Application.Current.Dispatcher.Invoke(() =>
+                    timer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+                    timer.Tick += (s, ev) => TxtTimeMetrics.Text = $"{stopwatch.Elapsed.TotalSeconds:F0}s";
+                    timer.Start();
+                });
+                session = await GetSessionAsync();
+                if (_stopRequested) { LogToUI("[System] " + Pick("Stopped.", "Gestoppt.")); return; }
+                turn = new CopilotTurn();
+                turn.Log += LogToUI;
+                turn.TextChanged += text => Application.Current.Dispatcher.Invoke(() =>
                 {
                     if (_streamingText == null)
                     {
@@ -559,38 +605,6 @@ namespace VppEasyBuilder
                     _streamingText.Text = text;
                     RtbAiLog.ScrollToEnd();
                 });
-                process.OutputDataReceived += (s, ev) =>
-                {
-                    if (string.IsNullOrEmpty(ev.Data)) return;
-                    stream.Accept(ev.Data);
-                    if (stream.SessionId != null) _sessionId = stream.SessionId;
-                };
-                process.ErrorDataReceived += (s, ev) =>
-                {
-                    if (!string.IsNullOrWhiteSpace(ev.Data))
-                        LogToUI($"[stderr] {ev.Data}");
-                };
-
-                if (_stopRequested) return;
-                process.Start();
-                _aiProcess = process;
-                if (_stopRequested) StopAiProcess();
-                process.BeginOutputReadLine();
-                process.BeginErrorReadLine();
-
-                var stopwatch = Stopwatch.StartNew();
-                Application.Current.Dispatcher.Invoke(() =>
-                {
-                    timer = new System.Windows.Threading.DispatcherTimer
-                    {
-                        Interval = TimeSpan.FromSeconds(1)
-                    };
-                    timer.Tick += (s, ev) =>
-                    {
-                        TxtTimeMetrics.Text = $"{stopwatch.Elapsed.TotalSeconds:F0}s";
-                    };
-                    timer.Start();
-                });
 
                 string fullPrompt = prompt;
                 if (!string.IsNullOrEmpty(_vppFilePath) && File.Exists(_vppFilePath))
@@ -600,24 +614,18 @@ namespace VppEasyBuilder
                     fullPrompt = $"[Context] Current VPP file: {absVppPath}{note}\n\n[User request] {prompt}";
                 }
 
-                using (var sw = new StreamWriter(process.StandardInput.BaseStream, new UTF8Encoding(false)))
-                {
-                    sw.WriteLine(fullPrompt);
-                }
-
-                process.WaitForExit();
+                session.Update += turn.Accept;
+                try { turn.Finish(await session.PromptAsync(fullPrompt)); }
+                finally { session.Update -= turn.Accept; }
                 stopwatch.Stop();
-                Application.Current.Dispatcher.Invoke(() => timer.Stop());
-                if (_stopRequested) LogToUI("[System] " + Pick("Stopped.", "Gestoppt."));
-                else if (process.ExitCode != 0 || stream.Failed)
-                    LogToUI("[System Error] " + Pick("Copilot request failed", "Copilot-Anfrage fehlgeschlagen") + $" ({process.ExitCode}).");
-                else if (!stream.Finished)
-                    LogToUI("[System Error] " + Pick("Missing completion event.", "Abschlussmeldung fehlt."));
+                if (turn.Cancelled || _stopRequested) LogToUI("[System] " + Pick("Stopped.", "Gestoppt."));
+                else if (turn.Failed)
+                    LogToUI("[System Error] " + Pick("Copilot request failed.", "Copilot-Anfrage fehlgeschlagen."));
                 else
                 {
-                    if (File.Exists(proposalFile))
+                    if (File.Exists(session.ProposalFile))
                     {
-                        var proposal = JObject.Parse(File.ReadAllText(proposalFile));
+                        var proposal = JObject.Parse(File.ReadAllText(session.ProposalFile));
                         Dispatcher.Invoke(() => ReceiveProposal(proposal));
                     }
                     LogToUI("[System] " + Pick("Done in ", "Fertig nach ") + $"{stopwatch.Elapsed.TotalSeconds:F1} s");
@@ -625,23 +633,24 @@ namespace VppEasyBuilder
             }
             catch (Exception ex)
             {
-                LogToUI($"[System Error] {ex.Message}");
-                // Disposing Process alone does not stop Copilot or its MCP child.
-                if (_aiProcess != null)
-                {
-                    StopAiProcess();
-                    if (process != null && process.WaitForExit(5000)) process.WaitForExit();
-                }
+                // A forced stop ends the CLI, which fails the outstanding prompt.
+                LogToUI(_stopRequested ? "[System] " + Pick("Stopped.", "Gestoppt.") : $"[System Error] {ex.Message}");
+                _resetPending = true;
             }
             finally
             {
-                _aiProcess = null;
-                process?.Dispose();
-                try { File.Delete(proposalFile); }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { LogToUI($"[Warning] {ex.Message}"); }
+                if (session != null)
+                {
+                    // One proposal per turn: the driver refuses to overwrite an unread one.
+                    try { File.Delete(session.ProposalFile); }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { LogToUI($"[Warning] {ex.Message}"); }
+                }
+                // A timed-out driver may still be busy with the old request. Start fresh next time.
+                bool replace = _resetPending || turn?.DriverTimedOut == true || session?.HasExited == true;
                 Application.Current.Dispatcher.Invoke(() =>
                 {
                     timer?.Stop();
+                    if (replace) ResetCopilot(force: true);
                     BtnSettings.IsEnabled = true;
                     BtnResetSession.IsEnabled = true;
                     BtnOpenVpp.IsEnabled = true;
@@ -656,33 +665,15 @@ namespace VppEasyBuilder
         private void StopAiProcess()
         {
             _stopRequested = true;
-            try
+            var session = _copilot;
+            if (session == null) return; // Still starting: the turn stops once the session is open.
+            LogToUI("[System] " + Pick("Stopping…", "Wird gestoppt…"));
+            session.Cancel();
+            // If the agent does not end the turn (e.g. the driver is blocked), end the CLI and driver.
+            Task.Delay(10000).ContinueWith(_ =>
             {
-                var p = _aiProcess;
-                if (p == null || p.HasExited)
-                {
-                    LogToUI("[System] No active AI process to stop.");
-                    return;
-                }
-                int pid = p.Id;
-                LogToUI($"[System] Stopping AI process tree (PID {pid})...");
-
-                using (var killer = new Process())
-                {
-                    killer.StartInfo.FileName = "taskkill";
-                    killer.StartInfo.Arguments = $"/F /T /PID {pid}";
-                    killer.StartInfo.UseShellExecute = false;
-                    killer.StartInfo.CreateNoWindow = true;
-                    killer.StartInfo.RedirectStandardOutput = true;
-                    killer.StartInfo.RedirectStandardError = true;
-                    killer.Start();
-                    killer.WaitForExit(3000);
-                }
-            }
-            catch (Exception ex)
-            {
-                LogToUI($"[Error] Stop failed: {ex.Message}");
-            }
+                if (_isWaitingForResponse && _copilot == session) Dispatcher.Invoke(() => ResetCopilot(force: true));
+            });
         }
 
         private static string Truncate(string s, int max)

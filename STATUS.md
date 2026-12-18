@@ -15,10 +15,10 @@ The goal is to provide a 10x development experience for professionals who unders
 - Added quick action macros and Enter-to-send support for chat input.
 
 ### GitHub Copilot CLI integration
-- Spawns `copilot.exe --output-format json --stream on` via stdio. The model picker uses ACP. See [Copilot integration](docs/copilot-integration.md).
+- Keeps one `copilot.exe --acp` process and session per conversation. The driver and the loaded project stay alive between messages. See [Copilot integration](docs/copilot-integration.md).
 - Streams events in real time (`[AI]`, `[Tool] Calling X...`, `[Tool] OK`, `[Final]`)
 - UTF-8 stdin/stdout so Chinese prompts and outputs don't corrupt
-- Session resume via `--resume <session_id>` to preserve context across requests
+- Project changes, save, undo, reset and driver timeouts start a new session
 - The custom agent and CLI permissions enumerate the supported VisionPro MCP operations. Shell and direct file writes are denied.
 
 ## MVP roadmap (Copilot Approach)

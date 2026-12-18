@@ -52,14 +52,14 @@
 │  │ CogJobManagerEdit /   │   │ Markdown 渲染、工具调用    │   │ 运行记录树 → 带标注 PNG     │   │
 │  │ CogToolBlockEditV2    │   │ 状态、停止、重置会话        │   │ 导出到 workspace          │   │
 │  └──────────▲────────────┘   └────────────┬─────────────┘   └────────────┬─────────────┘   │
-│             │ FileSystemWatcher 热重载      │ stdin: UTF-8 提示词            │ PNG 路径        │
+│             │ FileSystemWatcher 热重载      │ stdio 上的 ACP                 │ PNG 路径        │
 │             │                              ▼                               ▼                │
-│  CognexAssemblyResolver      CopilotCli / CopilotStreamReader(解析 JSONL)                  │
+│  CognexAssemblyResolver      CopilotSession / CopilotTurn(ACP)                             │
 └─────────────┼──────────────────────────────┬───────────────────────────────────────────────┘
               │                              │ 子进程(无 shell)
               │                              ▼
               │            ┌────────────────────────────────────┐
-              │            │ copilot --output-format json        │  ← 大模型推理(云端)
+              │            │ copilot --acp(每个对话一个进程)     │  ← 大模型推理(云端)
               │            │ agent: vpp-copilot(自动生成)        │
               │            └─────────────────┬──────────────────┘
               │                              │ MCP over stdio(JSON-RPC 2.0 / JSONL)
@@ -78,7 +78,7 @@
 **设计要点**
 
 - **前端和驱动是独立进程。** CLI 以 `--review` 启动只读驱动，工程师确认后另启 `--stage` 进程生成副本。
-- **每轮对话都是新进程。** 驱动每轮从磁盘重新加载 `.vpp`。Copilot 通过 `--resume` 保留对话上下文。
+- **每个对话一个进程。** 程序保持一个 `copilot --acp` 进程和会话。Copilot 为每个会话只启动一次驱动，`.vpp` 在第一次工程操作时加载，后续消息直接复用。重置、打开其他 VPP、保存、撤销或文件被外部修改时，会结束会话和驱动。
 - **工具权限。** 仅开放三个只读文件工具和 `review-tools.json` 的九项操作。聊天不能批准写回。
 
 ---
@@ -87,27 +87,27 @@
 
 以"把 Blob 的最小面积改成 50"为例:
 
-1. **发送**:用户在聊天框按 Enter,`BtnGenerateRun_Click` 检查 Copilot CLI 和驱动路径,并重新生成智能体配置(`EnsureMcpConfig`)。
+1. **发送**:用户在聊天框按 Enter,`BtnGenerateRun_Click` 检查 Copilot CLI 和驱动路径。如果还没有会话,`GetSessionAsync` 重新生成智能体配置(`EnsureMcpConfig`)并启动会话。
 2. **拼接上下文**:`RunCopilotCommand` 在提示词前加上当前 VPP 的绝对路径:
    ```
    [Context] Current VPP file: C:\...\test.vpp
 
    [User request] 把 Blob 的最小面积改成 50
    ```
-3. **启动 CLI**:用 `ProcessStartInfo` 直接启动(不经过 shell),参数如下;提示词以 UTF-8 写入 stdin:
+3. **启动会话(仅第一条消息)**:`CopilotSession.StartAsync` 用 `ProcessStartInfo` 直接启动 CLI(不经过 shell),然后发送 ACP `initialize` 和 `session/new`。会话报告的 `agent` 不是 `vpp-copilot` 时拒绝使用:
    ```
-   copilot --output-format json --stream on --no-color --no-ask-user --disable-builtin-mcps
-        --sync-session=off --agent vpp-copilot --additional-mcp-config "@<vpp-mcp.json 路径>"
-        --allow-tool <逐项授权规则> --deny-tool shell write
-        [--model <id>] [--resume <sessionId>]
+   copilot --acp --disable-builtin-mcps --no-ask-user --sync-session=off --agent vpp-copilot
+        --additional-mcp-config "@<vpp-mcp.json 路径>"
+        --allow-tool <逐项授权规则> --deny-tool shell write [--model <id>]
    ```
-4. **MCP 握手**:Copilot 启动 `VppDriver.exe`，完成 `initialize` 和 `tools/list`。聊天窗口显示 CLI 报告的 MCP 状态。
+   之后每条消息都是这个会话上的 ACP `session/prompt`。切换模型用 `session/set_config_option`。
+4. **MCP 握手**:Copilot 为会话启动 `VppDriver.exe`，完成 `initialize` 和 `tools/list`。驱动一直运行到会话结束。驱动启动失败时 CLI 不会报告，第一次工具调用会失败。
 5. **智能体调用工具**(典型序列):
    - `vpp_load_file(file_path)` → 反序列化并建立工具索引
    - `vpp_snapshot()` → 获取版本、工具 ID、端子、连线和坐标空间
    - `vpp_get_property(tool_id, ".")` 和 `kb_resolve` / `kb_open` → 核对数据和含义
    - `vpp_plan_change` → 提交 `revision`、`tool_id`、`selected_space`、`comparison: "gte"` 和 `minimum_area: 50`。使用 `RunTimeMeasures`，不改变用于连通域清理的 `ConnectivityMinPixels`。
-6. **流式显示**:`CopilotStreamReader` 逐行解析 JSONL，处理 `assistant.message_delta`、`assistant.message`、`tool.execution_*` 和 `session.error`，最终从 `result` 读取会话 ID 和退出码。
+6. **流式显示**:`CopilotTurn` 解析 ACP `session/update`:`agent_message_chunk`(按 `messageId` 归组)、`tool_call` 和 `tool_call_update`。`session/prompt` 的返回值给出结束原因。权限请求一律拒绝，允许的操作不会请求权限。
 7. **审阅**：离线试运行后对比数量、面积和同帧记录图。确认保存时才写回并保留备份，若文件未再次修改，可撤销上次保存。
 
 ---
@@ -158,12 +158,13 @@
 |---|---|
 | `Models/CopilotCli.cs` | 查找 `copilot.exe`（包括 npm 安装），转义 Windows 参数，通过 ACP `session/new` 获取可用模型 |
 | `Models/McpConfig.cs` | 使用同一份操作清单生成 Copilot 智能体和 MCP 配置 |
-| `Models/CopilotStreamReader.cs` | 解析 JSONL 事件，提取文本、工具状态、错误和 `sessionId` |
+| `Models/CopilotSession.cs` | 长驻 ACP 连接：启动、发送、取消、切换模型，拒绝权限请求 |
+| `Models/CopilotTurn.cs` | 把一条消息的 ACP 更新转成聊天文本和工具日志，识别驱动超时 |
 | `Models/AppSettings.cs` / `SettingsWindow` | 保存 CLI 路径、驱动路径和模型到 `%LOCALAPPDATA%\VppCopilot\config\settings.json`。迁移时保留驱动路径，清除旧模型和旧 CLI 路径 |
 
-**会话管理**:下一轮通过 `--resume` 接续。重置会话、打开另一个 VPP、修改 CLI 或驱动路径、把模型改回默认或重启程序后会创建新会话。
+**会话管理**:每个对话一个 ACP 会话，只保存在内存里。重置会话、打开另一个 VPP、保存或撤销修改、文件被外部修改、修改 CLI 或驱动路径、把模型改回默认、驱动超时或重启程序后，会结束会话和驱动。如果发生在一轮进行中，等这一轮结束后生效。
 
-**停止**:点"停止"会结束整个子进程树。请求进行中时,设置、重置和打开文件按钮都会禁用。
+**停止**:点"停止"发送 `session/cancel`,10 秒内没有结束就结束 CLI 和驱动进程树。请求进行中时,设置、重置和打开文件按钮都会禁用。
 
 ### 4.3 MCP 驱动(VppDriver)
 
@@ -317,7 +318,8 @@ VppEasyBuilder/
 │   ├── CognexAssemblyResolver.cs  VisionPro 版本自适应、启动诊断
 │   ├── CognexDisplayPrewarmer.cs  显示组件 COM 预热
 │   ├── CopilotCli.cs              CLI 查找、参数转义、模型列表
-│   ├── CopilotStreamReader.cs     JSONL 事件解析
+│   ├── CopilotSession.cs          长驻 ACP 会话
+│   ├── CopilotTurn.cs             单条消息的 ACP 更新解析
 │   ├── McpConfig.cs               生成 vpp-copilot 智能体配置
 │   ├── MarkdownRenderer.cs        聊天消息 Markdown 渲染
 │   ├── RecordImageCollector.cs    运行记录树遍历
@@ -350,7 +352,7 @@ Cognex-VisionPro-AGI/
 | 操作系统 | Windows 10/11 x64 |
 | VisionPro | 已安装并有授权;开发基于 9.6(程序集版本 71.0.0.0) |
 | .NET | .NET Framework 4.8 运行时;构建需要 .NET SDK 8 和 .NET Framework 4.8 引用程序集 |
-| GitHub Copilot CLI | 已安装并执行过 `copilot login`（集成测试使用 1.0.127）；npm 版可用 `copilot.cmd login` |
+| GitHub Copilot CLI | 已安装并执行过 `copilot login`（集成测试使用 1.0.128）；npm 版可用 `copilot.cmd login` |
 | Python(可选) | 只在重建知识库时需要:Python 3.12 + `beautifulsoup4` + `lxml` |
 
 ### 构建
@@ -404,13 +406,14 @@ $refs = "<Microsoft.NETFramework.ReferenceAssemblies.net48 的 build\ 目录>"  
 ## 7. 测试
 
 ```powershell
-# 前端集成回归测试:参数转义、设置迁移、模型选择、工具隔离、会话 ID、流式事件解析
+# 前端集成回归测试:参数转义、设置迁移、模型选择、工具隔离、ACP 参数、ACP 更新解析
 dotnet run --project tests\CopilotIntegration\CopilotIntegration.csproj
 
 # 加上已登录的 CLI:列出可用模型(不调用模型推理)
 dotnet run --project tests\CopilotIntegration\CopilotIntegration.csproj -- --copilot
 
-# 真实推理(消耗少量额度):调用一次只读 MCP 工具,再换另一个模型接续同一会话,验证上下文保留
+# 真实推理(消耗少量额度):同一会话里两次只读 MCP 调用,检查上下文、两次用同一个驱动进程、关闭会话后驱动退出
+# --sample <vpp> 指定工程(默认是 QuickBuild 的"数孔"示例)
 dotnet run --project tests\CopilotIntegration\CopilotIntegration.csproj -- --copilot --live
 
 # 驱动 MCP 传输层冒烟测试:握手、通知、工具发现、ping,不修改任何 VPP
@@ -426,9 +429,8 @@ python ../Cognex-VisionPro-AGI/VppDriver/smoke_mcp.py bin/x64/Debug/net48/driver
 | 限制 | 说明 |
 |---|---|
 | 只支持 Windows | VisionPro 本身只有 Windows 版 |
-| 每轮重新加载 VPP | 每条消息都是新的 CLI 和驱动进程,大工程每轮都有加载开销 |
 | 审批范围 | 每轮一份 Blob 提案，撤销仅限当前打开的工程上次保存 |
-| 会话不持久 | `sessionId` 只在内存里,重启程序后是新会话 |
+| 会话不持久 | 会话只在内存里,重启程序后是新会话，工程要重新加载 |
 | 知识库按整词匹配 | 搜 `caliper` 匹配不到只写成 `CogCaliperTool` 的内容 |
 | 知识库术语 | 模型用英文查询，中文和德文由模型自己翻译；`search_terms.json` 只作兜底 |
 | 需要先运行才有结果图 | 运行记录是内存状态,不存储在 `.vpp` 里;刚加载的工程要先运行一次 |
