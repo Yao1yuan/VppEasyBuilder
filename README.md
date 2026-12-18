@@ -387,6 +387,22 @@ $refs = "<build\ dir of Microsoft.NETFramework.ReferenceAssemblies.net48>"   # n
 
 For other layouts, pass `-p:VppDriverOutputDir=<dir>`.
 
+### Package
+
+`build.ps1` builds the driver and the app (Release x64), runs the offline tests,
+stages the app without `Cognex*.dll`, `license.key`, `.pdb` or `.bak`, adds the
+knowledge base and the readme from `packaging/README-package.txt` (build commits
+and contact filled in), checks required files and writes
+`dist\VisionProCopilot-copilot-<date>-<commit>.zip` with `/` separators:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\build.ps1 -DriverRepo <Cognex-VisionPro-AGI> -Contact "Name <mail>"
+```
+
+It refuses uncommitted changes unless `-AllowDirty`; `-SkipTests` skips the tests,
+`-KnowledgeBase` selects the database (default: beside the driver build, then
+`%TEMP%\vprohelp\visionpro_all.db`).
+
 ### Deployment layout
 
 ```

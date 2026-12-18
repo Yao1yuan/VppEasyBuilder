@@ -24,3 +24,6 @@ packages/
 # OS
 Thumbs.db
 .DS_Store
+
+# Packages written by build.ps1
+dist/

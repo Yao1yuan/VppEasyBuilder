@@ -380,6 +380,19 @@ $refs = "<Microsoft.NETFramework.ReferenceAssemblies.net48 的 build\ 目录>"  
 
 其他目录布局可以用 `-p:VppDriverOutputDir=<目录>` 指定驱动输出位置。
 
+### 打包
+
+`build.ps1` 会编译驱动和前端(Release x64)、跑离线测试，复制时排除 `Cognex*.dll`、`license.key`、`.pdb`、`.bak`，
+加入知识库和 `packaging/README-package.txt` 生成的说明(填入两边的提交号和联系人)，检查必需文件，
+最后生成 `dist\VisionProCopilot-copilot-<日期>-<提交号>.zip`，zip 内路径用 `/`:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\build.ps1 -DriverRepo <Cognex-VisionPro-AGI 路径> -Contact "姓名 <邮箱>"
+```
+
+有未提交的改动时会拒绝打包，除非加 `-AllowDirty`;`-SkipTests` 跳过测试;`-KnowledgeBase` 指定数据库
+(默认先找驱动输出目录，再找 `%TEMP%\vprohelp\visionpro_all.db`)。
+
 ### 部署目录
 
 ```
