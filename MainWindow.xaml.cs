@@ -286,12 +286,12 @@ namespace VppEasyBuilder
                     using (var stream = new FileStream(_vppFilePath, FileMode.CreateNew, FileAccess.Write))
                         CogSerializer.SaveObjectToStream(mgr, stream);
                     loaded = mgr;
-                    revision = ReviewedBlob.Fingerprint(_vppFilePath);
+                    revision = ReviewedProposal.Fingerprint(_vppFilePath);
                 }
                 else
                 {
                     using var stream = File.OpenRead(_vppFilePath);
-                    revision = ReviewedBlob.Fingerprint(_vppFilePath);
+                    revision = ReviewedProposal.Fingerprint(_vppFilePath);
                     loaded = CogSerializer.LoadObjectFromStream(stream) ?? throw new InvalidDataException("Empty VPP");
                 }
 
@@ -470,7 +470,7 @@ namespace VppEasyBuilder
                 if (_preparing) { _watcherDebounce.Start(); return; }
                 try
                 {
-                    if (ReviewedBlob.Fingerprint(_vppFilePath) == _loadedRevision) return;
+                    if (ReviewedProposal.Fingerprint(_vppFilePath) == _loadedRevision) return;
                     EnsureEditorClean();
                     if (!LoadVppFile()) return;
                     DiscardReview();

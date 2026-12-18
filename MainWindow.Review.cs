@@ -4,6 +4,8 @@ using System.IO;
 using System.Windows;
 using Cognex.VisionPro;
 using Cognex.VisionPro.Blob;
+using Cognex.VisionPro.Caliper;
+using Cognex.VisionPro.PMAlign;
 using Cognex.VisionPro.QuickBuild;
 using Cognex.VisionPro.ToolBlock;
 using Cognex.VisionPro.ToolGroup;
@@ -16,7 +18,7 @@ namespace VppEasyBuilder
     {
         private string _proposalFile = "";
         private string _loadedRevision = "";
-        private ReviewedBlob? _review;
+        private ReviewedProposal? _review;
         private UndoChange? _undo;
         private bool _preparing;
         private volatile bool _editorDirty;
@@ -55,7 +57,11 @@ namespace VppEasyBuilder
                     Watch(blob.RunParams);
                     Watch(blob.RunParams.RunTimeMeasures);
                     foreach (var measure in blob.RunParams.RunTimeMeasures) Watch(measure);
+                    Watch(blob.RunParams.SegmentationParams);
                 }
+                // Settings that a reviewed proposal can change must mark the editor dirty.
+                else if (node is CogPMAlignTool pm) Watch(pm.RunParams);
+                else if (node is CogCaliperTool caliper) Watch(caliper.RunParams);
                 if (node is ICogTool tool) Watch(tool.DataBindings);
             }
             _editorDirty = false;
@@ -98,13 +104,11 @@ namespace VppEasyBuilder
                 throw new InvalidDataException(Pick(
                     "The editor and driver loaded different project structures or VisionPro versions.",
                     "Editor und Treiber haben unterschiedliche Projektstrukturen oder VisionPro-Versionen geladen."));
-            var next = new ReviewedBlob(_vppFilePath, _loadedRevision, proposal);
+            var next = new ReviewedProposal(_vppFilePath, _loadedRevision, proposal);
             string summary = next.Summary();
             DiscardReview();
             _review = next;
-            TxtPlan.Text = summary + "\n" + Pick(
-                "May change downstream decisions. The trial runs only the saved Blob image, not the job.",
-                "Kann Folgeentscheidungen ändern. Der Probelauf prüft nur das gespeicherte Blob-Bild, nicht den Job.");
+            TxtPlan.Text = summary + "\n" + next.TrialScope;
             BtnReview.Content = Pick("Run offline trial", "Offline prüfen");
             ReviewPanel.Visibility = Visibility.Visible;
             BtnUndo.IsEnabled = false;
@@ -129,7 +133,7 @@ namespace VppEasyBuilder
             bool saving = review.Staged;
             string question = saving
                 ? Pick("Save the verified copy and keep a backup?", "Geprüfte Kopie speichern und Sicherung anlegen?")
-                : Pick("Verify this filter on a copy? The original will not change.", "Filter an einer Kopie prüfen? Das Original bleibt unverändert.");
+                : Pick("Verify this change on a copy? The original will not change.", "Änderung an einer Kopie prüfen? Das Original bleibt unverändert.");
             if (MessageBox.Show(this, TxtPlan.Text + "\n\n" + _vppFilePath + "\n" + question,
                 UiText.Review, MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes) return;
             if (_review != review) return;
@@ -143,7 +147,7 @@ namespace VppEasyBuilder
                     string driver = AppPaths.ResolveDriverExe(_settings.DriverPath) ?? throw new FileNotFoundException("VppDriver.exe");
                     await review.StageAsync(driver);
                     EnsureEditorClean();
-                    if (ReviewedBlob.Fingerprint(_vppFilePath) != _loadedRevision)
+                    if (ReviewedProposal.Fingerprint(_vppFilePath) != _loadedRevision)
                         throw new IOException(Pick("Project changed during the trial.", "Projekt während des Probelaufs geändert."));
                     var evidence = CogSerializer.LoadObjectFromFile(review.EvidenceFile());
                     ShowRecords(RecordImageCollector.FromTrial(evidence, review.RunId));

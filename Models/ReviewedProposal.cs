@@ -12,24 +12,47 @@ using static VppEasyBuilder.UiText;
 
 namespace VppEasyBuilder
 {
-    internal sealed class ReviewedBlob : IDisposable
+    /// <summary>
+    /// One proposal from the driver's vpp_plan_change: a Blob area filter, or a single setting
+    /// (Blob hard threshold, PMAlign accept threshold, Caliper contrast threshold). The driver
+    /// validates and stages it; this class shows it, checks the trial files and replaces the project.
+    /// </summary>
+    internal sealed class ReviewedProposal : IDisposable
     {
+        internal static readonly string[] Kinds = { "blob_area", "blob_threshold", "pmalign_accept", "caliper_contrast" };
         private readonly string source;
         private readonly JObject plan;
         private string? candidate;
         private JObject? report;
         internal bool Staged => report != null;
         internal string RunId => (string)report!["after"]!["run_id"]!;
+        internal string Kind => (string)plan["kind"]!;
+        private bool IsArea => Kind == "blob_area";
 
-        internal ReviewedBlob(string file, string revision, JObject proposal)
+        internal ReviewedProposal(string file, string revision, JObject proposal)
         {
             source = Path.GetFullPath(file);
             plan = (JObject)proposal.DeepClone();
-            if ((string?)plan["kind"] != "blob_area" || (string?)plan["request"]?["revision"] != revision ||
-                string.IsNullOrEmpty(revision) || plan["before"]?["area_measures"] is not JArray ||
-                plan["after"]?["minimum_area"] == null || plan["affected_bindings"] is not JArray)
+            string? kind = (string?)plan["kind"];
+            bool shape = kind == "blob_area"
+                ? plan["before"]?["area_measures"] is JArray && plan["after"]?["minimum_area"] != null
+                : Array.IndexOf(Kinds, kind) > 0 && plan["before"]?["path"] != null && plan["before"]?["value"] != null
+                    && plan["after"]?["value"] != null && (string?)plan["after"]?["path"] == (string?)plan["before"]?["path"];
+            if (!shape || (string?)plan["request"]?["revision"] != revision || string.IsNullOrEmpty(revision)
+                || plan["affected_bindings"] is not JArray)
                 throw new InvalidDataException(Pick("Invalid or outdated proposal.", "Ungültiger oder veralteter Vorschlag."));
         }
+
+        /// <summary>What the offline trial covers, for the review panel.</summary>
+        internal string TrialScope => Kind switch
+        {
+            "pmalign_accept" => Pick("May change the pose used downstream. The trial runs only a PMAlign copy on its saved image, not the job.",
+                "Kann die nachfolgend verwendete Lage ändern. Der Probelauf prüft nur eine PMAlign-Kopie mit dem gespeicherten Bild, nicht den Job."),
+            "caliper_contrast" => Pick("May change downstream measurements. The trial runs only a Caliper copy on its saved image, not the job.",
+                "Kann nachfolgende Messungen ändern. Der Probelauf prüft nur eine Caliper-Kopie mit dem gespeicherten Bild, nicht den Job."),
+            _ => Pick("May change downstream decisions. The trial runs only the saved Blob image, not the job.",
+                "Kann Folgeentscheidungen ändern. Der Probelauf prüft nur das gespeicherte Blob-Bild, nicht den Job.")
+        };
 
         internal static string Fingerprint(string file)
         {
@@ -48,20 +71,35 @@ namespace VppEasyBuilder
         internal string Summary()
         {
             var req = plan["request"]!;
+            var bindings = (JArray)plan["affected_bindings"]!;
+            var destinations = bindings.Take(5).Select(b => $"{b["destination_id"]}.{b["destination_path"]}");
+            string affected = bindings.Count == 0 ? "0" : string.Join(", ", destinations) + (bindings.Count > 5 ? " …" : "");
+            if (!IsArea)
+            {
+                var before = plan["before"]!;
+                var context = before["context"] as JObject;
+                string conditions = context == null ? "" : string.Join(" · ", context.Properties()
+                    .Where(p => p.Value.Type != JTokenType.Null).Select(p => $"{p.Name}: {Value(p.Value)}"));
+                return $"{plan["tool_name"]} ({req["tool_id"]})\n"
+                    + $"{before["path"]}: {Value(before["value"])} → {Value(plan["after"]!["value"])}\n"
+                    + (conditions.Length > 0 ? conditions + "\n" : "")
+                    + $"{Pick("Downstream bindings", "Abhängige Verknüpfungen")}: {affected}";
+            }
             var old = plan["before"]!["area_measures"]!.First;
             var limit = plan["after"]!;
             var bounds = (string?)old?["mode"] == "Filter"
                 ? $"{Number(old!["low"])} … {Number(old["high"])}"
                 : Pick("no area filter", "kein Flächenfilter");
             string comparison = (string?)req["comparison"] == "gt" ? ">" : "≥";
-            var bindings = (JArray)plan["affected_bindings"]!;
-            var destinations = bindings.Take(5).Select(b => $"{b["destination_id"]}.{b["destination_path"]}");
-            string affected = bindings.Count == 0 ? "0" : string.Join(", ", destinations) + (bindings.Count > 5 ? " …" : "");
             return $"{plan["tool_name"]} ({req["tool_id"]}) · {Pick("Space", "Koordinatensystem")}: {req["selected_space"]}\n"
                 + $"{Pick("Before", "Bisher")}: {bounds}\n"
                 + $"{Pick("Area", "Fläche")} {comparison} {Number(req["minimum_area"])} · {Pick("Upper limit", "Obergrenze")}: {Number(limit["high"])}\n"
                 + $"{Pick("Downstream bindings", "Abhängige Verknüpfungen")}: {affected}";
         }
+
+        // Numbers in the UI culture; booleans and enum names as sent.
+        private static string Value(JToken? value) =>
+            value?.Type is JTokenType.Float or JTokenType.Integer ? Number(value) : value?.ToString() ?? "";
 
         internal string Results()
         {
@@ -69,9 +107,19 @@ namespace VppEasyBuilder
             string Values(JToken run)
             {
                 var m = run["measurements"]!;
-                var values = string.Join("; ", m["blobs"]!.Take(12).Select(b => Number(b["area"])));
+                string label, values;
+                if (m["blobs"] is JArray blobs)
+                {
+                    label = "Blobs";
+                    values = string.Join("; ", blobs.Take(12).Select(b => Number(b["area"])));
+                }
+                else
+                {
+                    label = Kind == "caliper_contrast" ? Pick("edges, score", "Kanten, Bewertung") : Pick("matches, score", "Treffer, Bewertung");
+                    values = string.Join("; ", m["results"]!.Take(12).Select(r => Number(Math.Round(r["score"]!.Value<double>(), 3))));
+                }
                 var message = (string?)run["message"];
-                return $"{run["result"]} · {m["count"]} Blobs: {values}" + ((int)m["count"]! > 12 ? " …" : "")
+                return $"{run["result"]} · {m["count"]} {label}: {values}" + ((int)m["count"]! > 12 ? " …" : "")
                     + (string.IsNullOrWhiteSpace(message) ? "" : "\n" + message);
             }
             return $"{Pick("Before", "Vorher")}: {Values(report["before"]!)}\n"
@@ -97,7 +145,7 @@ namespace VppEasyBuilder
                 var errors = await stderr;
                 if (worker.ExitCode != 0) throw new InvalidOperationException(errors.Trim());
                 var result = JObject.Parse(output);
-                if ((string?)result["revision"] != (string?)plan["request"]!["revision"] ||
+                if ((string?)result["kind"] != Kind || (string?)result["revision"] != (string?)plan["request"]!["revision"] ||
                     (string?)result["staged_revision"] != Fingerprint(candidate) ||
                     (string?)result["record_revision"] != Fingerprint(candidate + ".record"))
                     throw new InvalidDataException(Pick("Trial files do not match.", "Die Prüfdateien stimmen nicht überein."));
@@ -106,7 +154,7 @@ namespace VppEasyBuilder
                     var run = result[phase];
                     if ((bool?)run?["completed"] != true || (string?)run["result"] is not ("Accept" or "Warning" or "Reject") ||
                         !Guid.TryParse((string?)run["run_id"], out _) || (string?)run["exception"] != null ||
-                        run["measurements"]?["blobs"] is not JArray)
+                        (run["measurements"]?[IsArea || Kind == "blob_threshold" ? "blobs" : "results"] is not JArray))
                         throw new InvalidDataException(Pick("Incomplete trial result.", "Unvollständiges Prüfergebnis."));
                 }
                 report = result;
@@ -174,7 +222,7 @@ namespace VppEasyBuilder
         {
             if (!string.Equals(Path.GetFullPath(file), project, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidOperationException(Pick("Different project.", "Anderes Projekt."));
-            var replaced = ReviewedBlob.Replace(project, committed, Backup, previous);
+            var replaced = ReviewedProposal.Replace(project, committed, Backup, previous);
             File.Delete(replaced.Backup);
         }
     }

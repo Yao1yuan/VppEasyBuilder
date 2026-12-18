@@ -199,7 +199,7 @@
 | | `kb_open` | 按 id 打开完整文档块 |
 | | `kb_resolve` | 精确查找 API 符号及重载 |
 | | `vpp_snapshot` | 获取当前文件版本的工程图 |
-| | `vpp_plan_change` | 申请审阅 Blob 面积筛选 |
+| | `vpp_plan_change` | 申请审阅 Blob 面积下限、Blob `HardFixedThreshold`、PMAlign `AcceptThreshold` 或 Caliper `ContrastThreshold`;当前模式下不生效或被绑定时拒绝 |
 
 #### 工具索引
 
@@ -430,7 +430,7 @@ python ../Cognex-VisionPro-AGI/VppDriver/smoke_mcp.py bin/x64/Debug/net48/driver
 | 限制 | 说明 |
 |---|---|
 | 只支持 Windows | VisionPro 本身只有 Windows 版 |
-| 审批范围 | 每轮一份 Blob 提案，撤销仅限当前打开的工程上次保存 |
+| 审批范围 | 每轮一份提案，共四类(`blob_area`、`blob_threshold`、`pmalign_accept`、`caliper_contrast`)，撤销仅限当前打开的工程上次保存 |
 | 会话不持久 | 会话只在内存里,重启程序后是新会话，工程要重新加载 |
 | 知识库按整词匹配 | 搜 `caliper` 匹配不到只写成 `CogCaliperTool` 的内容 |
 | 知识库术语 | 模型用英文查询，中文和德文由模型自己翻译；`search_terms.json` 只作兜底 |

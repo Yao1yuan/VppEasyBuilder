@@ -58,7 +58,7 @@ The VisionPro editor stays visible in the same window, so you always see what th
 
 ## Current status
 
-The first review workflow supports area filtering on existing Blob tools. The assistant can explain other changes but cannot apply them. A single-image trial does not validate the whole job.
+The review workflow supports four changes on existing tools: Blob minimum area, Blob hard threshold, PMAlign accept threshold and Caliper contrast threshold. A change is refused if the setting has no effect in the tool's current mode or is set by a connection. The assistant can explain other changes but cannot apply them. A single-image trial does not validate the whole job.
 
 ## Good to know
 

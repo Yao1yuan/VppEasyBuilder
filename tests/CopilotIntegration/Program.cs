@@ -54,9 +54,24 @@ class Program
             Check(tools.Any(t => (bool?)t["is_root"] == true), "loaded project has a root");
             var snapshot = Request(4, "tools/call", new { name = "vpp_snapshot", arguments = new { } });
             var graph = JObject.Parse((string)snapshot["content"]![0]!["text"]!);
-            Check((string?)graph["revision"] == ReviewedBlob.Fingerprint(copy)
+            Check((string?)graph["revision"] == ReviewedProposal.Fingerprint(copy)
                 && graph["nodes"]!.Count() == tools.Count && tools.Select(t => (string?)t["id"]).Distinct().Count() == tools.Count,
                 "snapshot has one scoped ID per node and the selected file revision");
+            var pm = graph["nodes"]!.FirstOrDefault(n => ((string?)n["type"])?.EndsWith(".CogPMAlignTool") == true);
+            if (pm != null)
+            {
+                // The real driver plans and stages a PMAlign threshold through the app's review class.
+                var planned = Request(5, "tools/call", new { name = "vpp_plan_change", arguments = new { revision = (string?)graph["revision"], tool_id = (string?)pm["id"], kind = "pmalign_accept", value = 0.7 } });
+                var proposal = JObject.Parse((string)planned["content"]![0]!["text"]!);
+                using var review = new ReviewedProposal(copy, (string)graph["revision"]!, proposal);
+                Console.WriteLine(review.Summary());
+                review.StageAsync(driver).GetAwaiter().GetResult();
+                string results = review.Results();
+                Console.WriteLine(results);
+                Check(review.Staged && results.Contains("matches, score") && File.Exists(review.EvidenceFile())
+                    && ReviewedProposal.Fingerprint(copy) == (string?)graph["revision"],
+                    "real driver stages a PMAlign accept threshold; the app reads the trial and the original is unchanged");
+            }
             input.Close();
             Check(p.WaitForExit(10000) && p.ExitCode == 0, "driver exits cleanly");
         }
@@ -99,12 +114,12 @@ class Program
         string stage = Path.Combine(AppPaths.Workspace, "candidate.vpp");
         File.WriteAllText(project, "original");
         File.WriteAllText(stage, "trial");
-        string revision = ReviewedBlob.Fingerprint(project);
-        string next = ReviewedBlob.Fingerprint(stage);
+        string revision = ReviewedProposal.Fingerprint(project);
+        string next = ReviewedProposal.Fingerprint(stage);
         var plan = JObject.Parse(@"{kind:'blob_area',tool_name:'Fleck',request:{tool_id:'@root',selected_space:'@',comparison:'gt',minimum_area:50.5},
             before:{area_measures:[]},after:{minimum_area:50.5,high:100.0},affected_bindings:[]}");
         plan["request"]!["revision"] = revision;
-        using var change = new ReviewedBlob(project, revision, plan);
+        using var change = new ReviewedProposal(project, revision, plan);
         var language = CultureInfo.CurrentUICulture;
         try
         {
@@ -119,15 +134,37 @@ class Program
             Check(change.Summary().Contains("Area > 50.5"), "English decimal point and strict comparison");
         }
         finally { CultureInfo.CurrentUICulture = language; }
+        var setting = JObject.Parse(@"{kind:'pmalign_accept',tool_name:'Finder',request:{tool_id:'@root:t0',kind:'pmalign_accept',value:0.7},
+            before:{path:'RunParams.AcceptThreshold',value:0.5,context:{run_algorithm:'BestTrained',coarse_accept_enabled:false}},
+            after:{path:'RunParams.AcceptThreshold',value:0.7},affected_bindings:[{destination_id:'@root:t1',destination_path:'RunParams.UnfixturedFromFixturedTransform'}]}");
+        setting["request"]!["revision"] = revision;
+        using (var accept = new ReviewedProposal(project, revision, setting))
+        {
+            var ui = CultureInfo.CurrentUICulture;
+            try
+            {
+                CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo("de-DE");
+                string text = accept.Summary();
+                Check(text.Contains("RunParams.AcceptThreshold: 0,5 → 0,7") && text.Contains("run_algorithm: BestTrained")
+                    && text.Contains("@root:t1.RunParams.UnfixturedFromFixturedTransform") && accept.TrialScope.Contains("PMAlign"),
+                    "setting proposal summary shows path, old and new value, conditions and downstream bindings");
+            }
+            finally { CultureInfo.CurrentUICulture = ui; }
+        }
+        var mismatch = (JObject)setting.DeepClone();
+        mismatch["after"]!["path"] = "RunParams.ContrastThreshold";
+        bool refused = false;
+        try { new ReviewedProposal(project, revision, mismatch).Dispose(); } catch (InvalidDataException) { refused = true; }
+        Check(refused, "a proposal whose new value targets another setting is rejected");
         bool blocked = false;
         try { change.Commit(); } catch (InvalidOperationException) { blocked = true; }
         Check(blocked && File.ReadAllText(project) == "original", "proposal alone cannot commit");
         File.WriteAllText(project, "other editor");
         blocked = false;
-        try { ReviewedBlob.Replace(project, revision, stage, next); } catch (IOException) { blocked = true; }
+        try { ReviewedProposal.Replace(project, revision, stage, next); } catch (IOException) { blocked = true; }
         Check(blocked && File.ReadAllText(project) == "other editor", "a stale review cannot overwrite another editor");
         File.WriteAllText(project, "original");
-        var undo = ReviewedBlob.Replace(project, revision, stage, next);
+        var undo = ReviewedProposal.Replace(project, revision, stage, next);
         Check(File.ReadAllText(project) == "trial" && File.ReadAllText(undo.Backup) == "original", "atomic replacement preserves original");
         File.WriteAllText(project, "subsequent edit");
         blocked = false;
@@ -135,7 +172,7 @@ class Program
         Check(blocked && File.ReadAllText(project) == "subsequent edit", "undo rejects stale revisions");
         File.WriteAllText(project, "trial");
         undo.Restore(project);
-        Check(ReviewedBlob.Fingerprint(project) == revision, "undo restores original bytes");
+        Check(ReviewedProposal.Fingerprint(project) == revision, "undo restores original bytes");
     }
     static int Main(string[] args)
     {

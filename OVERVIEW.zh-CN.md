@@ -56,7 +56,7 @@ VisionPro 编辑器就在同一个窗口里,助手改了什么,你随时都能�
 
 ## 目前进展
 
-当前桌面审批流程只支持现有 Blob 工具的面积筛选。选择 **Offline prüfen / Run offline trial** 后先检查副本，选择 **Speichern / Save** 才会写回。其他修改只提供建议。
+当前桌面审批流程支持对现有工具做四种修改：Blob 面积下限、Blob 固定阈值、PMAlign 接受阈值、Caliper 对比度阈值。参数在工具当前模式下不生效或由连线设定时，提案会被拒绝。选择 **Offline prüfen / Run offline trial** 后先检查副本，选择 **Speichern / Save** 才会写回。其他修改只提供建议。
 
 ## 使用前请注意
 

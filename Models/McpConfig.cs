@@ -50,7 +50,7 @@ namespace VppEasyBuilder
             string profile = string.Join("\n", host.Take(headerEnd + 1))
                 .Replace("{{COPILOT_TOOLS}}", JsonConvert.SerializeObject(tools))
                 + "\n\nDesktop review mode. Default reply language: " + (UiText.German ? "German" : "English")
-                + ". Follow the user's language. Only inspection and one Blob proposal per turn are available."
+                + ". Follow the user's language. Only inspection and one vpp_plan_change proposal per turn (blob_area, blob_threshold, pmalign_accept, caliper_contrast) are available."
                 + " Never claim a proposal was saved. For any other change explain the steps only.\n"
                 + string.Join("\n", rules.Skip(end + 1));
             File.WriteAllText(Path.Combine(agents, AgentName + ".agent.md"), profile);

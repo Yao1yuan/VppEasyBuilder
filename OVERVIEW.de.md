@@ -58,7 +58,7 @@ Der VisionPro-Editor bleibt im selben Fenster sichtbar, sodass Sie jederzeit seh
 
 ## Aktueller Stand
 
-Die erste Freigabefunktion unterstützt Flächenfilter für vorhandene Blob-Tools. Andere Änderungen werden im Chat erläutert, nicht ausgeführt. Ein Probelauf mit einem Einzelbild ersetzt keine Abnahme des gesamten Jobs.
+Die Freigabefunktion unterstützt vier Änderungen an vorhandenen Tools: Mindestfläche und fester Schwellenwert (Blob), Annahmeschwelle (PMAlign) und Kontrastschwelle (Caliper). Eine Änderung wird abgelehnt, wenn der Parameter im aktuellen Modus des Tools nicht wirkt oder über eine Verknüpfung gesetzt wird. Andere Änderungen werden im Chat erläutert, nicht ausgeführt. Ein Probelauf mit einem Einzelbild ersetzt keine Abnahme des gesamten Jobs.
 
 ## Gut zu wissen
 

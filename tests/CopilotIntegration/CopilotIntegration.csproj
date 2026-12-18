@@ -11,7 +11,7 @@
     <Content Include="../../assets/skills/visionpro-expert/skill.md" Link="skill.md" CopyToOutputDirectory="PreserveNewest" />
     <Compile Include="../../Models/McpConfig.cs" Link="McpConfig.cs" />
     <Compile Include="..\..\Models\UiText.cs" Link="UiText.cs" />
-    <Compile Include="..\..\Models\ReviewedBlob.cs" Link="ReviewedBlob.cs" />
+    <Compile Include="..\..\Models\ReviewedProposal.cs" Link="ReviewedProposal.cs" />
     <Compile Include="../../Models/AppSettings.cs" Link="AppSettings.cs" />
   </ItemGroup>
 </Project>

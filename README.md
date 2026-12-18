@@ -2,7 +2,7 @@
 
 [Deutsch](OVERVIEW.de.md) · [English overview](OVERVIEW.md) · [中文版](README.zh-CN.md)
 
-Inspect saved Cognex VisionPro projects in German or English. The desktop agent can propose a minimum-area filter for an existing Blob tool. Only the desktop can approve the offline trial and save its results. Other edits are guidance-only in this profile. Use trusted projects: embedded scripts may initialize during deserialization.
+Inspect saved Cognex VisionPro projects in German or English. The desktop agent can propose one reviewed change: a Blob minimum-area filter, a Blob hard threshold, a PMAlign accept threshold or a Caliper contrast threshold. Only the desktop can approve the offline trial and save its results. Other edits are guidance-only in this profile. Use trusted projects: embedded scripts may initialize during deserialization.
 
 > Positioning: not a "no-code wizard" for operators, but an accelerator for engineers who already know VisionPro — removing the repetitive clicking in QuickBuild, the hunting for property paths, and hand-written boilerplate scripts.
 
@@ -67,7 +67,7 @@ The system consists of two sibling repositories:
                │                              ▼
                │           ┌──────────────────────────────────────┐
                │           │ VppDriver.exe (MCP server)           │
-               │           │ ├ inspection + Blob proposals        │
+               │           │ ├ inspection + reviewed proposals    │
                │           │ └ kb_search / kb_members / kb_resolve│
                │           └──────────────────────────────────────┘
                │                      │                   │
@@ -109,7 +109,7 @@ Example: *"Set the Blob tool's minimum area to 50."*
    - `vpp_inspect(tool_id)` → segmentation, measures, connectivity, input image and bindings in one call; `kb_resolve` / `kb_open` on the returned `help_id` → verify area semantics
    - `vpp_plan_change` → submit `revision`, `tool_id`, `selected_space`, `comparison: "gte"` and `minimum_area: 50`. The proposal targets `RunTimeMeasures`. `ConnectivityMinPixels` governs cleanup, not area filtering.
 6. **Streaming** — `CopilotTurn` handles ACP `session/update`: `agent_message_chunk` (grouped by `messageId`), `tool_call` and `tool_call_update`. The `session/prompt` reply carries the stop reason. Permission requests are refused; the allowed operations never ask.
-7. **Review** — select **Run offline trial**. Compare counts, areas and the recorded frame. **Save** checks both fingerprints, replaces the file with a backup, and reloads once. **Undo** checks for intervening edits. Cancel or reset discards an unsaved trial.
+7. **Review** — select **Run offline trial**. Compare counts, areas or scores and the recorded frame. **Save** checks both fingerprints, replaces the file with a backup, and reloads once. **Undo** checks for intervening edits. Cancel or reset discards an unsaved trial.
 
 ---
 
@@ -145,7 +145,7 @@ An `AppDomain.AssemblyResolve` handler is registered on the first line of `App.O
 - **Collection** (`Models/RecordImageCollector.cs`): calls `CreateLastRunRecord()` on each tool, recursively walks `SubRecords`, and collects nodes whose `Content is ICogImage`; the path is the dotted `RecordKey` chain. The whole `ICogRecord` is kept, not just the bare image.
 - **Rendering** (`Models/RecordImageRenderer.cs`): the raw image and its overlay graphics are stored separately in the record tree, and `ICogImage.ToBitmap()` returns only the raw pixels. The renderer therefore feeds the record into an off-screen `CogRecordDisplay` and calls `CreateContentBitmap(CogDisplayContentBitmapConstants.Image, …)` to obtain the annotated composite, falling back to the raw image on failure.
 - **Sending to the agent**: PNGs are exported to `%LOCALAPPDATA%\VppCopilot\workspace\.vpp_exports` inside Copilot's working directory for non-interactive viewing.
-- **Run policy**: loading and **Refresh** only read existing records/images. Offline trials use isolated Blob copies, not the root job or a camera. Trial records are identified by run ID.
+- **Run policy**: loading and **Refresh** only read existing records/images. Offline trials use isolated copies of the changed tool (Blob, PMAlign or Caliper) on its saved image, not the root job or a camera. Trial records are identified by run ID.
 
 #### Miscellaneous
 
@@ -185,7 +185,7 @@ The table includes standalone operations. `--review` exposes only load, list, sn
 | | `vpp_list_tools` | List all tools as `{ key, type, is_root, original_name }` |
 | | `vpp_snapshot` | Revision-scoped hierarchy, connections, script hosts, Blob settings and versions |
 | | `vpp_inspect` | One tool's key settings with paths, Help IDs and documented mode dependencies (`depends_on`/`active`); no run |
-| | `vpp_plan_change` | Propose an inclusive (`gte`) or strict (`gt`) area minimum |
+| | `vpp_plan_change` | Propose a Blob area minimum (`gte`/`gt`), Blob `HardFixedThreshold`, PMAlign `AcceptThreshold` or Caliper `ContrastThreshold`; rejected when inactive in the current mode or bound |
 | Properties | `vpp_get_property` | Read a value or dump an object's structure (`path="."` = the object itself) |
 | | `vpp_set_property` | Write a value (enum parsing and type conversion handled) |
 | | `vpp_invoke_method` | Invoke a method on a tool or sub-object |
@@ -439,7 +439,7 @@ Knowledge-base compatibility was verified with the driver's own SQLite build (3.
 | Limitation | Details |
 |---|---|
 | Windows only | VisionPro itself is Windows-only |
-| Reviewed edits | One Blob proposal per turn. Undo is available for the last save in this open project; backups stay beside the file. |
+| Reviewed edits | One proposal per turn, four kinds (`blob_area`, `blob_threshold`, `pmalign_accept`, `caliper_contrast`). Undo is available for the last save in this open project; backups stay beside the file. |
 | Sessions not persisted | The session lives in memory only; restarting the app starts a new session and loads the project again |
 | Whole-word KB matching | Searching `caliper` does not match content that only contains `CogCaliperTool` |
 | KB terminology | Agents query in English and translate German or Chinese themselves; `search_terms.json` is only a fallback. |
@@ -463,6 +463,6 @@ Knowledge-base compatibility was verified with the driver's own SQLite build (3.
 **Next steps**
 
 - Persist sessions per VPP; per-VPP notes file as long-term memory
-- Extend reviewed changes and undo beyond Blob area filtering
+- Extend reviewed changes to further settings
 - Better retrieval: camel-case identifier splitting, hybrid vector search
 - Experiment logging and a batch evaluation harness (groundwork for the thesis experiments)
