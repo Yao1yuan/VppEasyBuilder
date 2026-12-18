@@ -67,6 +67,9 @@ fails to start; the first VisionPro tool call then fails in the tool log.
 `Models/CopilotTurn.cs` reads ACP `session/update` for one prompt: `agent_message_chunk`
 (grouped by `messageId`), `tool_call` and `tool_call_update`. The `session/prompt`
 reply carries the stop reason. Check the tool log, not just the reply.
+The app subscribes to the Copilot `assistant.usage` event at `initialize` and shows
+the answering model after each turn (e.g. `Model: MAI Code 2 Flash (auto)`), since
+`auto` does not reveal it otherwise.
 Tool completions are matched by call ID and show elapsed time when a start event
 was received. A VisionPro timeout marks the turn as failed even if the CLI exits
 successfully, and the session is replaced before the next message. Stop sends

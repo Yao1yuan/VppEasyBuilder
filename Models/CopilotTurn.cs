@@ -22,6 +22,29 @@ namespace VppEasyBuilder
         public bool Cancelled { get; private set; }
         public event Action<string>? TextChanged;
         public event Action<string>? Log;
+        private readonly List<string> _models = new();
+        private bool _auto;
+
+        /// <summary>
+        /// Models that answered in this turn, from assistant.usage, e.g. "MAI Code 2 Flash (auto)".
+        /// Empty if the CLI reported none.
+        /// </summary>
+        public string Models
+        {
+            get { lock (_lock) return _models.Count == 0 ? "" : string.Join(", ", _models) + (_auto ? " (auto)" : ""); }
+        }
+
+        public void AcceptEvent(string type, JObject data)
+        {
+            if (type != "assistant.usage") return;
+            string? name = data.Value<string>("modelDisplayName") ?? data.Value<string>("model");
+            if (string.IsNullOrWhiteSpace(name)) return;
+            lock (_lock)
+            {
+                if (!_models.Contains(name!)) _models.Add(name!);
+                _auto |= data["isAuto"]?.Type == JTokenType.Boolean && (bool)data["isAuto"]!;
+            }
+        }
 
         public void Accept(JObject update)
         {

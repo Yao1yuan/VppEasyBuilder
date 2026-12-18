@@ -615,8 +615,13 @@ namespace VppEasyBuilder
                 }
 
                 session.Update += turn.Accept;
+                session.Event += turn.AcceptEvent;
                 try { turn.Finish(await session.PromptAsync(fullPrompt)); }
-                finally { session.Update -= turn.Accept; }
+                finally
+                {
+                    session.Update -= turn.Accept;
+                    session.Event -= turn.AcceptEvent;
+                }
                 stopwatch.Stop();
                 if (turn.Cancelled || _stopRequested) LogToUI("[System] " + Pick("Stopped.", "Gestoppt."));
                 else if (turn.Failed)
@@ -628,7 +633,9 @@ namespace VppEasyBuilder
                         var proposal = JObject.Parse(File.ReadAllText(session.ProposalFile));
                         Dispatcher.Invoke(() => ReceiveProposal(proposal));
                     }
-                    LogToUI("[System] " + Pick("Done in ", "Fertig nach ") + $"{stopwatch.Elapsed.TotalSeconds:F1} s");
+                    string models = turn.Models;
+                    LogToUI("[System] " + Pick("Done in ", "Fertig nach ") + $"{stopwatch.Elapsed.TotalSeconds:F1} s"
+                        + (models.Length > 0 ? " · " + Pick("Model: ", "Modell: ") + models : ""));
                 }
             }
             catch (Exception ex)

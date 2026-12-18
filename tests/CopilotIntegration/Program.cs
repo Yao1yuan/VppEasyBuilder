@@ -89,15 +89,21 @@ class Program
         turn.TextChanged += value => text = value;
         turn.Log += line => { log += line + Environment.NewLine; Console.WriteLine(line); };
         session.Update += turn.Accept;
+        session.Event += turn.AcceptEvent;
         try
         {
             var reply = session.PromptAsync(prompt);
             if (!reply.Wait(240000)) throw new TimeoutException("Authenticated Copilot turn timed out");
             turn.Finish(reply.Result);
         }
-        finally { session.Update -= turn.Accept; }
-        Console.WriteLine("Copilot model=" + session.Model + "; text=" + text);
+        finally
+        {
+            session.Update -= turn.Accept;
+            session.Event -= turn.AcceptEvent;
+        }
+        Console.WriteLine("Copilot model=" + session.Model + "; answered by " + turn.Models + "; text=" + text);
         Check(turn.Finished && !turn.Failed && !log.Contains("[Error]"), "authenticated turn completes through production ACP reader without tool failures");
+        Check(turn.Models.Length > 0, "the answering model is reported");
         return (text, log);
     }
     static int[] DriverIds() => Process.GetProcessesByName("VppDriver").Select(p => p.Id).OrderBy(i => i).ToArray();
@@ -296,9 +302,10 @@ class Program
                             calls.Add(u["title"] + " " + (u["rawInput"]?.ToString(Formatting.None) ?? ""));
                         turn.Accept(u);
                     };
+                    session.Event += turn.AcceptEvent;
                     var watch = Stopwatch.StartNew();
                     turn.Finish(session.PromptAsync($"[Context] Current VPP file: {copy}\n\n[User request] {args[ask + 1]}").GetAwaiter().GetResult());
-                    Console.WriteLine($"=== {watch.Elapsed.TotalSeconds:F0} s, {calls.Count} tool calls, failed={turn.Failed}");
+                    Console.WriteLine($"=== {watch.Elapsed.TotalSeconds:F0} s, {calls.Count} tool calls, failed={turn.Failed}, model {turn.Models}");
                     foreach (string call in calls) Console.WriteLine("  " + call);
                     Console.WriteLine("=== answer\n" + answer);
                     return turn.Failed ? 1 : 0;
@@ -393,6 +400,17 @@ class Program
             var other = new CopilotTurn();
             other.Accept(JObject.Parse("{sessionUpdate:'tool_call_update',toolCallId:'v',title:'view',status:'failed',rawOutput:{message:'Request timed out'}}"));
             Check(!other.DriverTimedOut, "unrelated timeouts are not attributed to VisionPro");
+            // Recorded from CLI 1.0.128: assistant.usage names the model chosen by "auto".
+            var usage = new CopilotTurn();
+            Check(usage.Models == "", "no model is shown before assistant.usage");
+            usage.AcceptEvent("assistant.turn_start", JObject.Parse("{turnId:'0'}"));
+            usage.AcceptEvent("assistant.usage", JObject.Parse("{model:'mai-code-2-flash',modelDisplayName:'MAI Code 2 Flash',isAuto:true,inputTokens:7166}"));
+            usage.AcceptEvent("assistant.usage", JObject.Parse("{model:'mai-code-2-flash',modelDisplayName:'MAI Code 2 Flash',isAuto:true}"));
+            usage.AcceptEvent("assistant.usage", JObject.Parse("{model:'gpt-6-luna',isAuto:true}"));
+            Check(usage.Models == "MAI Code 2 Flash, gpt-6-luna (auto)", "models of a turn are listed once each, with auto marked: " + usage.Models);
+            var fixedModel = new CopilotTurn();
+            fixedModel.AcceptEvent("assistant.usage", JObject.Parse("{model:'gpt-6-luna',modelDisplayName:'GPT-6 Luna',isAuto:false}"));
+            Check(fixedModel.Models == "GPT-6 Luna", "an explicitly selected model is not marked auto");
             Console.WriteLine($"{checks} checks passed.");
             return 0;
         }

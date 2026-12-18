@@ -114,6 +114,7 @@ internal static class Program
             turn.Accept(u);
         }
         session.Update += OnUpdate;
+        session.Event += turn.AcceptEvent;
         var watch = Stopwatch.StartNew();
         try
         {
@@ -121,10 +122,14 @@ internal static class Program
             if (!reply.Wait(300000)) throw new TimeoutException("Turn did not finish within 5 minutes.");
             turn.Finish(reply.Result);
         }
-        finally { session.Update -= OnUpdate; }
+        finally
+        {
+            session.Update -= OnUpdate;
+            session.Event -= turn.AcceptEvent;
+        }
 
         string tag = $"{id}#{number}";
-        Line($"--- {tag}: {watch.Elapsed.TotalSeconds:F0} s, {calls.Count} calls, {failed.Count} failed");
+        Line($"--- {tag}: {watch.Elapsed.TotalSeconds:F0} s, {calls.Count} calls, {failed.Count} failed, model {turn.Models}");
         Line("Q: " + prompt);
         foreach (var call in calls) Line($"  {call.Name} {call.Input}");
         foreach (var error in failed) Line("  " + error);

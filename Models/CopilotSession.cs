@@ -33,6 +33,8 @@ namespace VppEasyBuilder
         public string ProposalFile { get; }
         /// <summary>ACP session/update payloads of this session, raised on a background thread.</summary>
         public event Action<JObject>? Update;
+        /// <summary>Copilot runtime events this client subscribed to (type, data), e.g. assistant.usage.</summary>
+        public event Action<string, JObject>? Event;
         public event Action<string>? Log;
         public bool HasExited => _exited.Task.IsCompleted;
 
@@ -85,7 +87,11 @@ namespace VppEasyBuilder
             await RequestAsync("initialize", new
             {
                 protocolVersion = 1,
-                clientCapabilities = new JObject { ["_meta"] = new JObject { ["github.com/copilot"] = new JObject { ["interactive"] = false } } }
+                // assistant.usage names the model that answered, which "auto" does not reveal otherwise.
+                clientCapabilities = new JObject { ["_meta"] = new JObject { ["github.com/copilot"] = new JObject
+                {
+                    ["interactive"] = false, ["events"] = new JArray("assistant.usage")
+                } } }
             }).ConfigureAwait(false);
             var created = await RequestAsync("session/new", new { cwd = AppPaths.Workspace, mcpServers = new object[0] }).ConfigureAwait(false);
             SessionId = created.Value<string>("sessionId") ?? throw new InvalidDataException("Copilot returned no session ID.");
@@ -195,6 +201,12 @@ namespace VppEasyBuilder
             if (method == "session/update")
             {
                 if (parameters.Value<string>("sessionId") == SessionId && parameters["update"] is JObject update) Update?.Invoke(update);
+                return;
+            }
+            if (method == "github.com/copilot/sessionEvent")
+            {
+                if (parameters.Value<string>("sessionId") == SessionId && parameters["data"] is JObject data)
+                    Event?.Invoke(parameters.Value<string>("type") ?? "", data);
                 return;
             }
             if (id == null) return; // Other notifications are not used.
